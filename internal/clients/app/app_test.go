@@ -234,7 +234,7 @@ func TestDetectChanges_DefaultMetadataDrift(t *testing.T) {
 	}
 }
 
-func TestIsUpToDate(t *testing.T) {
+func TestDetectChangesUpToDate(t *testing.T) {
 	tests := []struct {
 		name     string
 		spec     v1alpha1.AppParameters
@@ -290,18 +290,18 @@ func TestIsUpToDate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := IsUpToDate(nil, tt.spec, tt.status)
+			changes, err := DetectChanges(nil, tt.spec, tt.status)
 			if err != nil {
-				t.Fatalf("IsUpToDate() error = %v", err)
+				t.Fatalf("DetectChanges() error = %v", err)
 			}
-			if result != tt.expected {
-				t.Errorf("IsUpToDate() = %v, want %v", result, tt.expected)
+			if result := !changes.HasChanges(); result != tt.expected {
+				t.Errorf("!DetectChanges().HasChanges() = %v, want %v", result, tt.expected)
 			}
 		})
 	}
 }
 
-func TestIsUpToDate_Metadata(t *testing.T) {
+func TestDetectChangesUpToDate_Metadata(t *testing.T) {
 	tests := []struct {
 		name     string
 		spec     v1alpha1.AppParameters
@@ -382,12 +382,12 @@ func TestIsUpToDate_Metadata(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := IsUpToDate(nil, tt.spec, tt.status)
+			changes, err := DetectChanges(nil, tt.spec, tt.status)
 			if err != nil {
-				t.Fatalf("IsUpToDate() error = %v", err)
+				t.Fatalf("DetectChanges() error = %v", err)
 			}
-			if result != tt.expected {
-				t.Errorf("IsUpToDate() = %v, want %v", result, tt.expected)
+			if result := !changes.HasChanges(); result != tt.expected {
+				t.Errorf("!DetectChanges().HasChanges() = %v, want %v", result, tt.expected)
 			}
 		})
 	}

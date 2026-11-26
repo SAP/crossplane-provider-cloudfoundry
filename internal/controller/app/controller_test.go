@@ -778,6 +778,9 @@ func TestUpdate(t *testing.T) {
 		err error
 	}
 
+	// A rolling rollout recorded before the App switched to strategy none.
+	stale := &v1alpha1.AppRolloutObservation{Spec: "H", Deployment: "d", Outcome: app.OutcomeFailed}
+
 	cases := map[string]struct {
 		args    args
 		want    want
@@ -1158,6 +1161,91 @@ func TestUpdate(t *testing.T) {
 			},
 			service: func() *fake.MockApp {
 				return &fake.MockApp{}
+			},
+		},
+
+		"ImageChangeClearsLastRollout": {
+			args: args{
+				mg: newApp("docker",
+					withSpace(spaceGUID),
+					withExternalName(guid),
+					withStatus(guid, "STARTED"),
+					withObservedName(name),
+					withAppManifest("applications:\n- name: "+name+"\n  docker:\n    image: old-image:v1"),
+					withImage("new-image:v2"),
+					withLastRollout(stale)),
+			},
+			want: want{
+				mg: newApp("docker",
+					withSpace(spaceGUID),
+					withExternalName(guid),
+					withStatus(guid, "STARTED"),
+					withObservedName(name),
+					withAppManifest("applications:\n- name: "+name+"\n  docker:\n    image: old-image:v1"),
+					withImage("new-image:v2")),
+				obs: managed.ExternalUpdate{},
+			},
+			push: func() *fake.MockPush {
+				m := &fake.MockPush{}
+				m.On("Push", mock.Anything).Return(&fake.NewApp("docker").SetName(name).SetGUID(guid).App, nil)
+				return m
+			},
+			service: func() *fake.MockApp {
+				m := &fake.MockApp{}
+				m.On("Update", guid).Return(&fake.NewApp("docker").SetName(name).SetGUID(guid).App, nil)
+				return m
+			},
+		},
+
+		"EnvChangeStoppedClearsLastRollout": {
+			args: args{
+				mg: newApp("docker",
+					withSpace(spaceGUID),
+					withExternalName(guid),
+					withStatus(guid, "STOPPED"),
+					withObservedName(name),
+					withEnvironment(map[string]string{"MY_VAR": envVarValue}),
+					withLastRollout(stale)),
+			},
+			want: want{
+				mg: newApp("docker",
+					withSpace(spaceGUID),
+					withExternalName(guid),
+					withStatus(guid, "STOPPED"),
+					withObservedName(name),
+					withEnvironment(map[string]string{"MY_VAR": envVarValue})),
+				obs: managed.ExternalUpdate{},
+			},
+			service: func() *fake.MockApp {
+				m := &fake.MockApp{}
+				v := envVarValue
+				m.On("GetEnvironmentVariables", guid).Return(map[string]*string{}, nil)
+				m.On("SetEnvironmentVariables", guid, map[string]*string{"MY_VAR": &v}).Return(map[string]*string{}, nil)
+				m.On("Update", guid).Return(&fake.NewApp("docker").SetName(name).SetGUID(guid).App, nil)
+				return m
+			},
+		},
+
+		"NameOnlyKeepsLastRollout": {
+			args: args{
+				mg: newApp("docker",
+					withSpace(spaceGUID),
+					withExternalName(guid),
+					withStatus(guid, "STARTED"),
+					withLastRollout(stale)),
+			},
+			want: want{
+				mg: newApp("docker",
+					withSpace(spaceGUID),
+					withExternalName(guid),
+					withStatus(guid, "STARTED"),
+					withLastRollout(stale)),
+				obs: managed.ExternalUpdate{},
+			},
+			service: func() *fake.MockApp {
+				m := &fake.MockApp{}
+				m.On("Update", guid).Return(&fake.NewApp("docker").SetName(name).SetGUID(guid).App, nil)
+				return m
 			},
 		},
 	}

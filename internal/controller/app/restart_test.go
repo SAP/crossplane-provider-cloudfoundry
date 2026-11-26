@@ -27,6 +27,9 @@ const (
 	restartKey     = app.RestartAnnotation
 	// sha256("a"), computed independently.
 	stampA = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+	// specFP stands in for a spec fingerprint.
+	specFP              = "f1e2d3c4"
+	otherDeploymentGUID = "0b7c4e2a-6f1d-4a8e-b3c5-9d2e7f1a4b6c"
 )
 
 var deploymentCreatedAt = time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
@@ -58,6 +61,29 @@ func withLastHandledRestart(v string) modifier {
 
 func withDeployment(d *v1alpha1.AppDeploymentObservation) modifier {
 	return func(r *v1alpha1.App) { r.Status.AtProvider.Deployment = d }
+}
+
+func withLastRollout(r *v1alpha1.AppRolloutObservation) modifier {
+	return func(a *v1alpha1.App) { a.Status.AtProvider.LastRollout = r }
+}
+
+func withLastRestart(r *v1alpha1.AppRestartObservation) modifier {
+	return func(a *v1alpha1.App) { a.Status.AtProvider.LastRestart = r }
+}
+
+// rolloutDeployment is the status record of deploymentGUID rolling out specFP.
+func rolloutDeployment(state, reason string) *v1alpha1.AppDeploymentObservation {
+	d := trackedDeployment(state, reason, "")
+	d.Spec = specFP
+	return d
+}
+
+func rolloutRecord(deployment, outcome string) *v1alpha1.AppRolloutObservation {
+	return &v1alpha1.AppRolloutObservation{Spec: specFP, Deployment: deployment, Outcome: outcome}
+}
+
+func restartRecord(value, deployment, outcome string) *v1alpha1.AppRestartObservation {
+	return &v1alpha1.AppRestartObservation{Value: value, Deployment: deployment, Outcome: outcome}
 }
 
 // trackedDeployment is the status record of deploymentGUID in the given CF state.
@@ -94,7 +120,7 @@ func restartApp(m ...modifier) *v1alpha1.App {
 	return newApp("docker", append([]modifier{withExternalName(guid), withSpace(spaceGUID), withDefaultMetadata()}, m...)...)
 }
 
-// specDrift adds a label CF does not have, so IsUpToDate reports false.
+// specDrift adds a label CF does not have, so DetectChanges reports a change.
 var specDrift = withLabels(map[string]*string{"x": ptr.To("y")})
 
 func TestObserveDeployment(t *testing.T) {
@@ -118,16 +144,21 @@ func TestObserveDeployment(t *testing.T) {
 		wantErr         string
 		wantDeployment  *v1alpha1.AppDeploymentObservation
 		wantLastHandled string
+		wantLastRollout *v1alpha1.AppRolloutObservation
+		wantLastRestart *v1alpha1.AppRestartObservation
 		wantEvents      []string
 		wantMessage     []string
 		wantNoMessage   []string
 		wantWrites      int
 	}{
 		"PreservesTrackingFields": {
-			mg:              restartApp(withRestartAnnotation("a"), withLastHandledRestart("a"), withDeployment(trackedDeployment("FINALIZED", "DEPLOYED", "a"))),
+			mg: restartApp(withRestartAnnotation("a"), withLastHandledRestart("a"), withDeployment(trackedDeployment("FINALIZED", "DEPLOYED", "a")),
+				withLastRollout(rolloutRecord(otherDeploymentGUID, app.OutcomeSucceeded)), withLastRestart(restartRecord("a", deploymentGUID, app.OutcomeSucceeded))),
 			wantObs:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
 			wantDeployment:  trackedDeployment("FINALIZED", "DEPLOYED", "a"),
 			wantLastHandled: "a",
+			wantLastRollout: rolloutRecord(otherDeploymentGUID, app.OutcomeSucceeded),
+			wantLastRestart: restartRecord("a", deploymentGUID, app.OutcomeSucceeded),
 			wantEvents:      []string{},
 		},
 		"ActiveDeploymentHoldsDrift": {
@@ -249,6 +280,94 @@ func TestObserveDeployment(t *testing.T) {
 			wantEvents:      []string{},
 			wantWrites:      1,
 		},
+		"FinalMapsRestartOutcome": {
+			mg: restartApp(withRestartAnnotation("a"), withLastHandledRestart("a"), withDeployment(trackedDeployment("ACTIVE", "DEPLOYING", "a")),
+				withLastRestart(restartRecord("a", deploymentGUID, app.OutcomeDeploying))),
+			deployments: func(m *fake.MockDeployment) {
+				m.On("Get", deploymentGUID).Return(cfDeployment("FINALIZED", "CANCELED", nil), nil)
+			},
+			wantObs:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+			wantDeployment:  trackedDeployment("FINALIZED", "CANCELED", "a"),
+			wantLastHandled: "a",
+			wantLastRestart: restartRecord("a", deploymentGUID, app.OutcomeFailed),
+			wantEvents:      []string{"Warning/DeploymentFailed"},
+			wantWrites:      1,
+		},
+		"FinalMapsRolloutOutcome/DEPLOYED": {
+			mg: restartApp(withDeployment(rolloutDeployment("ACTIVE", "DEPLOYING")), withLastRollout(rolloutRecord(deploymentGUID, app.OutcomeDeploying))),
+			deployments: func(m *fake.MockDeployment) {
+				m.On("Get", deploymentGUID).Return(cfDeployment("FINALIZED", "DEPLOYED", nil), nil)
+			},
+			wantObs:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+			wantDeployment:  rolloutDeployment("FINALIZED", "DEPLOYED"),
+			wantLastRollout: rolloutRecord(deploymentGUID, app.OutcomeSucceeded),
+			wantEvents:      []string{"Normal/DeploymentSucceeded"},
+			wantNoMessage:   []string{"not started by the provider"},
+			wantWrites:      1,
+		},
+		"FinalMapsRolloutOutcome/CANCELED": {
+			mg: restartApp(withDeployment(rolloutDeployment("ACTIVE", "DEPLOYING")), withLastRollout(rolloutRecord(deploymentGUID, app.OutcomeDeploying))),
+			deployments: func(m *fake.MockDeployment) {
+				m.On("Get", deploymentGUID).Return(cfDeployment("FINALIZED", "CANCELED", nil), nil)
+			},
+			wantObs:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+			wantDeployment:  rolloutDeployment("FINALIZED", "CANCELED"),
+			wantLastRollout: rolloutRecord(deploymentGUID, app.OutcomeFailed),
+			wantEvents:      []string{"Warning/DeploymentFailed"},
+			wantNoMessage:   []string{"not started by the provider"},
+			wantWrites:      1,
+		},
+		"FinalMapsRolloutOutcome/SUPERSEDED": {
+			mg: restartApp(withDeployment(rolloutDeployment("ACTIVE", "DEPLOYING")), withLastRollout(rolloutRecord(deploymentGUID, app.OutcomeDeploying))),
+			deployments: func(m *fake.MockDeployment) {
+				m.On("Get", deploymentGUID).Return(cfDeployment("FINALIZED", "SUPERSEDED", nil), nil)
+			},
+			wantObs:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+			wantDeployment:  rolloutDeployment("FINALIZED", "SUPERSEDED"),
+			wantLastRollout: rolloutRecord(deploymentGUID, app.OutcomeInterrupted),
+			wantEvents:      []string{"Warning/DeploymentFailed"},
+			wantWrites:      1,
+		},
+		"FinalMapsRolloutOutcome/NOT_FOUND": {
+			mg: restartApp(withDeployment(rolloutDeployment("ACTIVE", "DEPLOYING")), withLastRollout(rolloutRecord(deploymentGUID, app.OutcomeDeploying))),
+			deployments: func(m *fake.MockDeployment) {
+				m.On("Get", deploymentGUID).Return((*cfresource.Deployment)(nil),
+					cfresource.CloudFoundryError{Code: 10010, Title: "CF-ResourceNotFound", Detail: "Deployment not found"})
+			},
+			wantObs:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+			wantDeployment:  rolloutDeployment("FINALIZED", "NOT_FOUND"),
+			wantLastRollout: rolloutRecord(deploymentGUID, app.OutcomeInterrupted),
+			wantEvents:      []string{"Warning/DeploymentFailed"},
+			wantWrites:      1,
+		},
+		"OutcomeOfOtherDeploymentUntouched": {
+			mg: restartApp(withRestartAnnotation("a"), withLastHandledRestart("a"), withDeployment(trackedDeployment("ACTIVE", "DEPLOYING", "a")),
+				withLastRollout(rolloutRecord(otherDeploymentGUID, app.OutcomeDeploying))),
+			deployments: func(m *fake.MockDeployment) {
+				m.On("Get", deploymentGUID).Return(cfDeployment("FINALIZED", "DEPLOYED", nil), nil)
+			},
+			wantObs:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+			wantDeployment:  trackedDeployment("FINALIZED", "DEPLOYED", "a"),
+			wantLastHandled: "a",
+			wantLastRollout: rolloutRecord(otherDeploymentGUID, app.OutcomeDeploying),
+			wantEvents:      []string{"Normal/DeploymentSucceeded"},
+			wantWrites:      1,
+		},
+		"FinalSaveFailsKeepsOutcome": {
+			mg: restartApp(withRestartAnnotation("a"), withLastHandledRestart("a"), withDeployment(rolloutDeployment("ACTIVE", "DEPLOYING")),
+				withLastRollout(rolloutRecord(deploymentGUID, app.OutcomeDeploying)), withLastRestart(restartRecord("a", deploymentGUID, app.OutcomeDeploying))),
+			deployments: func(m *fake.MockDeployment) {
+				m.On("Get", deploymentGUID).Return(cfDeployment("FINALIZED", "DEPLOYED", nil), nil)
+			},
+			statusErr:       errBoom,
+			wantErr:         "boom",
+			wantDeployment:  rolloutDeployment("ACTIVE", "DEPLOYING"),
+			wantLastHandled: "a",
+			wantLastRollout: rolloutRecord(deploymentGUID, app.OutcomeDeploying),
+			wantLastRestart: restartRecord("a", deploymentGUID, app.OutcomeDeploying),
+			wantEvents:      []string{},
+			wantWrites:      1,
+		},
 		"GetError": {
 			mg: restartApp(withRestartAnnotation("a"), withLastHandledRestart("a"), withDeployment(trackedDeployment("ACTIVE", "DEPLOYING", "a"))),
 			deployments: func(m *fake.MockDeployment) {
@@ -339,6 +458,12 @@ func TestObserveDeployment(t *testing.T) {
 					t.Errorf("event message %q contains %q", rec.events[0].Message, s)
 				}
 			}
+			if diff := cmp.Diff(tc.wantLastRollout, tc.mg.Status.AtProvider.LastRollout); diff != "" {
+				t.Errorf("status.atProvider.lastRollout: -want, +got:\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.wantLastRestart, tc.mg.Status.AtProvider.LastRestart); diff != "" {
+				t.Errorf("status.atProvider.lastRestart: -want, +got:\n%s", diff)
+			}
 			if writes != tc.wantWrites {
 				t.Errorf("status writes = %d, want %d", writes, tc.wantWrites)
 			}
@@ -379,6 +504,7 @@ func TestUpdateRestart(t *testing.T) {
 		wantErr         string
 		wantDeployment  *v1alpha1.AppDeploymentObservation
 		wantLastHandled string
+		wantLastRestart *v1alpha1.AppRestartObservation
 		wantEvents      []string
 		wantWrites      int
 	}{
@@ -389,6 +515,7 @@ func TestUpdateRestart(t *testing.T) {
 			},
 			wantDeployment:  trackedDeployment("FINALIZED", "DEPLOYED", "z"),
 			wantLastHandled: "a",
+			wantLastRestart: restartRecord("a", "", app.OutcomeSkipped),
 			wantEvents:      []string{"Normal/RestartSkipped"},
 			wantWrites:      1,
 		},
@@ -410,13 +537,14 @@ func TestUpdateRestart(t *testing.T) {
 			deployments: func(m *fake.MockDeployment) {
 				m.On("List", mock.Anything).Return([]*cfresource.Deployment{}, nil)
 				m.On("Create", mock.MatchedBy(func(r *cfresource.DeploymentCreate) bool {
-					return r.Strategy == "rolling" && r.Relationships.App.Data.GUID == guid &&
-						r.Metadata != nil && r.Metadata.Annotations[app.RestartStampAnnotation] != nil &&
+					return r.Strategy == "rolling" && r.Relationships.App.Data.GUID == guid && r.Droplet == nil &&
+						r.Metadata != nil && len(r.Metadata.Annotations) == 1 && r.Metadata.Annotations[app.RestartStampAnnotation] != nil &&
 						*r.Metadata.Annotations[app.RestartStampAnnotation] == stampA
 				})).Return(cfDeployment("ACTIVE", "DEPLOYING", stamped), nil).Once()
 			},
 			wantDeployment:  trackedDeployment("ACTIVE", "DEPLOYING", "a"),
 			wantLastHandled: "a",
+			wantLastRestart: restartRecord("a", deploymentGUID, app.OutcomeDeploying),
 			wantEvents:      []string{"Normal/DeploymentStarted"},
 			wantWrites:      1,
 		},
@@ -444,6 +572,7 @@ func TestUpdateRestart(t *testing.T) {
 			},
 			wantDeployment:  trackedDeployment("ACTIVE", "DEPLOYING", "a"),
 			wantLastHandled: "a",
+			wantLastRestart: restartRecord("a", deploymentGUID, app.OutcomeDeploying),
 			wantEvents:      []string{},
 			wantWrites:      1,
 		},
@@ -455,6 +584,7 @@ func TestUpdateRestart(t *testing.T) {
 			},
 			wantDeployment:  trackedDeployment("ACTIVE", "DEPLOYING", "a"),
 			wantLastHandled: "a",
+			wantLastRestart: restartRecord("a", deploymentGUID, app.OutcomeDeploying),
 			wantEvents:      []string{},
 			wantWrites:      1,
 		},
@@ -485,6 +615,7 @@ func TestUpdateRestart(t *testing.T) {
 			},
 			wantDeployment:  trackedDeployment("FINALIZED", "DEPLOYED", "a"),
 			wantLastHandled: "a",
+			wantLastRestart: restartRecord("a", deploymentGUID, app.OutcomeSucceeded),
 			wantEvents:      []string{"Normal/DeploymentSucceeded"},
 			wantWrites:      1,
 		},
@@ -508,6 +639,7 @@ func TestUpdateRestart(t *testing.T) {
 			},
 			wantDeployment:  trackedDeployment("ACTIVE", "DEPLOYING", "a"),
 			wantLastHandled: "a",
+			wantLastRestart: restartRecord("a", deploymentGUID, app.OutcomeDeploying),
 			wantEvents:      []string{"Normal/DeploymentStarted"},
 			wantWrites:      1,
 		},
@@ -519,6 +651,7 @@ func TestUpdateRestart(t *testing.T) {
 			},
 			wantDeployment:  trackedDeployment("ACTIVE", "DEPLOYING", "b"),
 			wantLastHandled: "b",
+			wantLastRestart: restartRecord("b", deploymentGUID, app.OutcomeDeploying),
 			wantEvents:      []string{"Normal/DeploymentStarted"},
 			wantWrites:      1,
 		},
@@ -540,6 +673,7 @@ func TestUpdateRestart(t *testing.T) {
 			wantErr:         "conflict",
 			wantDeployment:  trackedDeployment("ACTIVE", "DEPLOYING", "a"),
 			wantLastHandled: "a",
+			wantLastRestart: restartRecord("a", deploymentGUID, app.OutcomeDeploying),
 			wantEvents:      []string{"Normal/DeploymentStarted"},
 			wantWrites:      1,
 		},
@@ -592,6 +726,9 @@ func TestUpdateRestart(t *testing.T) {
 			if got := tc.mg.Status.AtProvider.LastHandledRestart; got != tc.wantLastHandled {
 				t.Errorf("status.atProvider.lastHandledRestart = %q, want %q", got, tc.wantLastHandled)
 			}
+			if diff := cmp.Diff(tc.wantLastRestart, tc.mg.Status.AtProvider.LastRestart); diff != "" {
+				t.Errorf("status.atProvider.lastRestart: -want, +got:\n%s", diff)
+			}
 			if diff := cmp.Diff(tc.wantEvents, rec.kinds()); diff != "" {
 				t.Errorf("events: -want, +got:\n%s", diff)
 			}
@@ -605,6 +742,9 @@ func TestUpdateRestart(t *testing.T) {
 				}
 				if written.LastHandledRestart != tc.wantLastHandled {
 					t.Errorf("written status.atProvider.lastHandledRestart = %q, want %q", written.LastHandledRestart, tc.wantLastHandled)
+				}
+				if diff := cmp.Diff(tc.wantLastRestart, written.LastRestart); diff != "" {
+					t.Errorf("written status.atProvider.lastRestart: -want, +got:\n%s", diff)
 				}
 			}
 			appMock.AssertExpectations(t)

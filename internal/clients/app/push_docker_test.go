@@ -118,8 +118,17 @@ func (f *fakeCF) handler(t *testing.T, serverURL *string) http.Handler {
 
 func newFakeCFPushClient(t *testing.T, f *fakeCF) *pushClient {
 	t.Helper()
+	return NewPushClient(newTestCFClient(t, func(serverURL *string) http.Handler {
+		return f.handler(t, serverURL)
+	}))
+}
+
+// newTestCFClient serves the handler on an httptest server and returns a CF client for it.
+// The handler gets a pointer to the server URL, which is set once the server listens.
+func newTestCFClient(t *testing.T, handler func(serverURL *string) http.Handler) *cfv3.Client {
+	t.Helper()
 	var serverURL string
-	srv := httptest.NewServer(f.handler(t, &serverURL))
+	srv := httptest.NewServer(handler(&serverURL))
 	t.Cleanup(srv.Close)
 	serverURL = srv.URL
 
@@ -131,7 +140,7 @@ func newFakeCFPushClient(t *testing.T, f *fakeCF) *pushClient {
 	if err != nil {
 		t.Fatalf("client.New() error = %v", err)
 	}
-	return NewPushClient(cf)
+	return cf
 }
 
 func testApp() *resource.App {

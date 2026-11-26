@@ -488,17 +488,17 @@ status:
       createdAt: "2026-11-17T10:00:05Z"
       lastSuccessfulHealthcheck: "2026-11-17T10:00:40Z"
       restart: "2026-11-17T10:00:00Z"
+    lastRestart:
+      value: "2026-11-17T10:00:00Z"
+      deployment: 5d1f6b2c-3a4e-4f6b-9c1d-2e3f4a5b6c7d
+      outcome: Succeeded
 ```
 
 - **`lastHandledRestart`**: the last annotation value the provider acted on.
+- **`lastRestart`**: the last restart the provider acted on: the annotation `value`, the GUID of the `deployment` it started (empty when none was started), and its `outcome`: `Deploying` while the deployment runs, `Succeeded` when it finished, `Failed` when it ended any other way (Cloud Foundry reason `CANCELED`, `SUPERSEDED` or `NOT_FOUND`), and `Skipped` when the app was stopped.
 - **`deployment`**: the latest Cloud Foundry deployment the provider started or is waiting on. `state` and `reason` are Cloud Foundry's `status.value` and `status.reason`. `reason: NOT_FOUND` is set by the provider when the deployment no longer exists in Cloud Foundry. `lastSuccessfulHealthcheck` is when Cloud Foundry last scaled up the new instances after the previous ones became healthy; it starts at the creation time and stays there for a single-instance app. `error` is the error Cloud Foundry reported while updating the deployment, for example an exceeded quota. `restart` is the annotation value that started the deployment and is empty for a deployment the provider only waits on.
 
-For the value `v` currently set in the annotation, the restart is:
-- **pending** while `lastHandledRestart` differs from `v`;
-- **running** when `lastHandledRestart` and `deployment.restart` are both `v` and `deployment.state` is `ACTIVE`;
-- **finished** when `lastHandledRestart` and `deployment.restart` are both `v` and `deployment.reason` is `DEPLOYED`;
-- **failed** when `lastHandledRestart` and `deployment.restart` are both `v`, `deployment.state` is `FINALIZED` and `deployment.reason` is anything else (`CANCELED`, `SUPERSEDED` or `NOT_FOUND`);
-- **skipped** when `lastHandledRestart` is `v` but `deployment.restart` is not, because the app was stopped.
+For the value `v` currently set in the annotation, the restart is **pending** while `lastHandledRestart` differs from `v`. Otherwise `lastRestart.value` is `v` and `lastRestart.outcome` tells how it went: `Deploying`, `Succeeded`, `Failed` or `Skipped`.
 
 The status is refreshed on every poll, by default once a minute. The `App` stays `Ready` during the restart, because the app keeps serving traffic.
 
@@ -508,11 +508,99 @@ The status is refreshed on every poll, by default once a minute. The `App` stays
 
 - **Only `web` processes are replaced one by one.** Cloud Foundry restarts all instances of other process types, for example a `worker`, at once after the `web` rollout, so those processes are briefly down.
 - **Stopped apps are not restarted.** A rolling deployment would start every instance of a stopped app, so the provider only records the request and emits `RestartSkipped`. If you stop the app with `cf stop` while a restart is running, the deployment stays active until the app is started again or the deployment is cancelled.
-- **Spec changes wait while a tracked deployment runs.** While the deployment in `status.atProvider.deployment` is active, the provider applies no spec changes and starts no other restart. If you request a restart while a deployment started outside the provider is active, for example by `cf restart --strategy rolling`, the provider tracks that deployment, emits `RestartDeferred`, and holds the restart and any spec changes until it has finished. A paused canary deployment holds them until `cf continue-deployment <app>` or `cf cancel-deployment <app>`. If a spec change and a restart are both pending and no deployment is active, the spec change is applied first and the restart follows on the next reconcile. A new `docker.image` or `environment` on a running app therefore restarts it twice: first all instances at once for the spec change, with downtime, then one by one for the restart.
+- **Spec changes wait while a tracked deployment runs.** While the deployment in `status.atProvider.deployment` is active, the provider applies no spec changes and starts no other restart. If you request a restart while a deployment started outside the provider is active, for example by `cf restart --strategy rolling`, the provider tracks that deployment, emits `RestartDeferred`, and holds the restart and any spec changes until it has finished. A paused canary deployment holds them until `cf continue-deployment <app>` or `cf cancel-deployment <app>`. If a spec change and a restart are both pending and no deployment is active, with `strategy: none` the spec change is applied first and the restart follows on the next reconcile, so a new `docker.image` or `environment` on a running app restarts it twice: first all instances at once for the spec change, with downtime, then one by one for the restart. With `strategy: rolling` both go out as one deployment (see [Roll out spec changes without downtime](#roll-out-spec-changes-without-downtime)).
 - **A stuck restart needs your action.** If the new instances never become healthy, for example because the app crashes on start, Cloud Foundry keeps the deployment active with no timeout, and so does the provider. A stuck deployment stays `ACTIVE`; for an app with several instances, `deployment.lastSuccessfulHealthcheck` also stops advancing, and `deployment.error` may show why. Run `cf cancel-deployment <app>`; the provider then records `CANCELED`, emits `DeploymentFailed`, and resumes applying held spec changes.
 - **Quota:** a rolling deployment runs one extra instance at a time. Without quota headroom for it, Cloud Foundry rejects the deployment; the provider reports the error on every reconcile until the quota is raised.
 - **Management policies:** the restart runs as an update, so it needs the `Update` management policy.
 - **Annotation at creation:** an `App` created with the annotation already set is rolling-restarted once right after it is created. The same applies when an `App` with the annotation set takes over an existing Cloud Foundry app.
+
+#### Roll out spec changes without downtime
+
+By default, changing the image or the environment variables of an `App` restarts all of its instances at once. Set `strategy: rolling` to roll such spec changes out as one Cloud Foundry `rolling` deployment instead, which replaces the `web` process instances one by one, like `cf push --strategy rolling`.
+
+```yaml title="Example: App with rolling spec changes"
+apiVersion: cloudfoundry.crossplane.io/v1alpha1
+kind: App
+metadata:
+  name: my-app
+spec:
+  forProvider:
+    name: my-app
+    strategy: rolling
+    docker:
+      image: registry.example.com/my-app:1.1.0
+    environment:
+      LOG_LEVEL: info
+    processes:
+    - type: web
+      memory: "512MB"
+      instances: 2
+```
+
+`strategy` is `none` or `rolling`; it defaults to `none`, which keeps the behaviour described above. With `rolling`, the provider compares the spec with the app's manifest in Cloud Foundry. Except for `environment`, it compares only the fields you set in the spec. An empty string, or `0` in a number field other than `instances`, counts as not set: the provider does not send it, so Cloud Foundry keeps its current value.
+
+- **Rolled out** with a rolling deployment, because they need new instances:
+  - `docker.image`;
+  - `environment`, compared as a whole map: variables in Cloud Foundry that are missing from the spec, for example ones added with `cf set-env`, are removed, and that removal also rolls out as a deployment. If `environment` is unset, all variables are removed;
+  - for each `processes[]` entry with a `type`, compared with the process of that type: `command`, `memory`, `diskQuota`, `health-check-type`, `health-check-http-endpoint`, `health-check-interval`, `health-check-invocation-timeout` and `timeout`. Sizes are compared in whole megabytes, so `1G` and `1024M` are the same. A `type` that has no process in Cloud Foundry yet also rolls out;
+  - `readiness-health-check-type`, `readiness-health-check-http-endpoint`, `readiness-health-check-interval` and `log-rate-limit-per-second`, compared with the `web` process, but only when `processes` has no `web` entry: with a `web` entry, Cloud Foundry uses that entry and ignores these app-level values;
+  - a health-check or readiness endpoint only counts when the check type, from the spec or else from Cloud Foundry, is `http`.
+- **Applied in place** without new instances: `instances` of a `processes[]` entry with a `type`, `name`, `labels` and `annotations`.
+- **Not detected**: `routes`, `no-route`, `random-route`, `default-route` and `services`. Changing only these does not update the app; the provider applies them with the next rollout or instance change, which applies the whole spec.
+- **Not supported**: `readiness-health-check-invocation-timeout` never reaches Cloud Foundry. Every `processes[]` entry needs a `type`; Cloud Foundry rejects the whole spec otherwise.
+
+The provider saves the new settings, stages the new image if it changed, and then starts one rolling deployment with the new droplet. Several changes made together roll out as one deployment.
+
+**Status:**
+
+```yaml title="Example: status of a finished rollout"
+status:
+  atProvider:
+    deployment:
+      guid: 8c2e4a1d-7b3f-4e9a-b6d5-1f0c2e3d4a5b
+      strategy: rolling
+      state: FINALIZED
+      reason: DEPLOYED
+      createdAt: "2026-11-26T09:00:05Z"
+      lastSuccessfulHealthcheck: "2026-11-26T09:01:10Z"
+      spec: 50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c
+    lastRollout:
+      spec: 50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c
+      deployment: 8c2e4a1d-7b3f-4e9a-b6d5-1f0c2e3d4a5b
+      outcome: Succeeded
+```
+
+- **`deployment`**: as for a restart. `spec` is the fingerprint of the spec the deployment rolls out; it is empty for a restart and for a deployment the provider did not start.
+- **`lastRollout`**: the last spec change the provider acted on: its `spec` fingerprint, the GUID of the `deployment` it started (empty when none was started), and its `outcome`:
+  - `Pending`: the provider saved its intent but has not created the deployment yet, for example while the new image stages;
+  - `Deploying`: the deployment runs;
+  - `Succeeded`: the deployment finished;
+  - `Failed`: the deployment ended with any Cloud Foundry reason other than `DEPLOYED`, `SUPERSEDED` and `NOT_FOUND`, for example `CANCELED` or `DEGENERATE`;
+  - `Interrupted`: a newer deployment superseded it (Cloud Foundry reason `SUPERSEDED`), or it no longer exists (`NOT_FOUND`);
+  - `Skipped`: the app is stopped, so the change was saved without a deployment;
+  - `Baseline`: Cloud Foundry already ran the spec, so no deployment was needed, for example right after the `App` was created or switched to `strategy: rolling`.
+
+**Ready condition:** while a spec rollout runs, the `App` is `Ready=False`, so a Composition that contains it is not ready either until the rollout has finished. The reason is:
+- **`Deploying`** while the deployment runs, with the message `rolling deployment <guid> is rolling out the spec`;
+- **`DeploymentStalled`** when `deployment.error` is set, or when the later of `deployment.createdAt` and `deployment.lastSuccessfulHealthcheck` is more than 10 minutes old, with the message `rolling deployment <guid> is stalled: <error>` or `rolling deployment <guid> is stalled: no progress since <time>`;
+- **`DeploymentFailed`** when the rollout of the current spec has `Failed` and no other rollout runs.
+
+`DeploymentStalled` takes precedence over `Deploying`, and both over `DeploymentFailed`. Otherwise `Ready` follows the app's state as before. A restart alone does not change `Ready`.
+
+**Events:** `DeploymentStarted`, `DeploymentSucceeded` and `DeploymentFailed` as for a restart; `DeploymentFailed` is also emitted for an `Interrupted` rollout. `RolloutSkipped` is emitted for a stopped app, `RolloutDeferred` when a needed rollout finds an active deployment the provider is not tracking and waits for it, and one `DeploymentStalled` warning when a rollout becomes stalled.
+
+**Things to know:**
+
+- **Only `web` processes are replaced one by one.** As for a restart, other process types restart all at once when the deployment finishes.
+- **Stopped apps stay stopped.** The provider saves the settings and assigns the new image, but starts no deployment, because it would start every instance. `lastRollout.outcome` becomes `Skipped` and `RolloutSkipped` is emitted. The new settings take effect when you start the app.
+- **A failed rollout is not retried automatically.** If a rollout is cancelled, for example with `cf cancel-deployment <app>`, Cloud Foundry puts the previous image back and keeps the saved settings and environment variables. `lastRollout.outcome` becomes `Failed` and the `App` is `Ready=False` with reason `DeploymentFailed`. To retry the same spec, set the restart annotation to a new value; the provider then starts one deployment that carries both the spec and the restart. Changing the spec also starts a new rollout, even when you revert it to what Cloud Foundry runs, because the saved settings may not be running.
+- **An interrupted rollout is rolled out again.** If someone else's deployment, for example `cf push --strategy rolling` or `cf restart --strategy rolling`, supersedes the rollout, its outcome is `Interrupted`, not `Failed`, and `Ready` does not get reason `DeploymentFailed`. The provider waits for that deployment to finish and then rolls the spec out once more. The same applies to any other drift after a successful rollout: a different image pushed outside the provider is replaced by the spec's.
+- **Spec changes made during a rollout wait.** The provider applies them with a new rollout once the running deployment has finished. If a restart is requested at the same time as a spec change, both run as one deployment.
+- **A stuck rollout needs your action.** Cloud Foundry has no deployment timeout and the provider cancels nothing: after 10 minutes without progress, or when Cloud Foundry reports an error, the `App` only changes to `Ready=False` with reason `DeploymentStalled`. Run `cf cancel-deployment <app>`; the rollout then counts as `Failed`.
+- **Staging errors are retried.** If the new image fails to stage, the update fails with Cloud Foundry's message (`Synced=False`), `lastRollout.outcome` stays `Pending`, and the provider retries with backoff.
+- **Quota:** a rolling deployment runs one extra instance at a time. Without quota headroom for it, Cloud Foundry rejects the deployment and the provider retries with backoff, reusing the image it already staged; or the deployment reports an error and the rollout counts as stalled.
+- **Switching strategy:** switching an existing `App` to `rolling` rolls out any pending changes; without changes, the provider records the current spec as `Baseline`. Switching back to `none` during a rollout waits until the deployment has finished; `lastRollout` is then kept but ignored until a `none` update changes the image or the environment, which clears it. Switching to `rolling` again then records `Baseline` or rolls out what differs.
+- **Management policies:** a rollout runs as an update, so it needs the `Update` management policy.
 
 
 ### Bind `App` to `ServiceInstance`
