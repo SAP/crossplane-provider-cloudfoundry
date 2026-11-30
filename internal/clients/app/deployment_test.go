@@ -60,7 +60,7 @@ func TestRestartStamp(t *testing.T) {
 func TestIsRestartDeployment(t *testing.T) {
 	stamped := func(value string) *resource.Deployment {
 		return &resource.Deployment{Metadata: &resource.Metadata{Annotations: map[string]*string{
-			"crossplane-restart-sha256": ptr.To(value),
+			"cloudfoundry.crossplane.io/restart-sha256": ptr.To(value),
 		}}}
 	}
 	cases := map[string]struct {
@@ -68,7 +68,7 @@ func TestIsRestartDeployment(t *testing.T) {
 		want bool
 	}{
 		"NilMetadata":   {d: &resource.Deployment{}, want: false},
-		"NilStampValue": {d: &resource.Deployment{Metadata: &resource.Metadata{Annotations: map[string]*string{"crossplane-restart-sha256": nil}}}, want: false},
+		"NilStampValue": {d: &resource.Deployment{Metadata: &resource.Metadata{Annotations: map[string]*string{"cloudfoundry.crossplane.io/restart-sha256": nil}}}, want: false},
 		"OtherValue":    {d: stamped("3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"), want: false}, // sha256("b")
 		"SameValue":     {d: stamped("ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"), want: true},  // sha256("a")
 	}
@@ -132,7 +132,7 @@ func TestStartRollingRestart(t *testing.T) {
 		Relationships: resource.AppRelationship{App: resource.ToOneRelationship{Data: &resource.Relationship{GUID: testAppGUID}}},
 		Strategy:      "rolling",
 		Metadata: &resource.Metadata{Annotations: map[string]*string{
-			"crossplane-restart-sha256": ptr.To("ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"),
+			"cloudfoundry.crossplane.io/restart-sha256": ptr.To("ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"),
 		}},
 	}
 	if diff := cmp.Diff(want, sent); diff != "" {

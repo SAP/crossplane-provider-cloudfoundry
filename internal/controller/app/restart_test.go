@@ -24,7 +24,7 @@ import (
 
 const (
 	deploymentGUID = "5d1f6b2c-3a4e-4f6b-9c1d-2e3f4a5b6c7d"
-	restartKey     = "app.cloudfoundry.crossplane.io/restart"
+	restartKey     = app.RestartAnnotation
 	// sha256("a"), computed independently.
 	stampA = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
 )
@@ -120,6 +120,7 @@ func TestObserveDeployment(t *testing.T) {
 		wantLastHandled string
 		wantEvents      []string
 		wantMessage     []string
+		wantNoMessage   []string
 		wantWrites      int
 	}{
 		"PreservesTrackingFields": {
@@ -170,6 +171,7 @@ func TestObserveDeployment(t *testing.T) {
 			wantLastHandled: "a",
 			wantEvents:      []string{"Warning/DeploymentFailed"},
 			wantMessage:     []string{"CANCELED", deploymentGUID},
+			wantNoMessage:   []string{"not started by the provider"},
 			wantWrites:      1,
 		},
 		"TransitionSuperseded": {
@@ -182,6 +184,19 @@ func TestObserveDeployment(t *testing.T) {
 			wantLastHandled: "a",
 			wantEvents:      []string{"Warning/DeploymentFailed"},
 			wantMessage:     []string{"SUPERSEDED", deploymentGUID},
+			wantWrites:      1,
+		},
+		"TransitionCanceledNotStartedByProvider": {
+			// A deployment started outside the provider, waited for by a pending restart.
+			mg: restartApp(withRestartAnnotation("b"), withLastHandledRestart("a"), withDeployment(trackedDeployment("ACTIVE", "DEPLOYING", ""))),
+			deployments: func(m *fake.MockDeployment) {
+				m.On("Get", deploymentGUID).Return(cfDeployment("FINALIZED", "CANCELED", nil), nil)
+			},
+			wantObs:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: false},
+			wantDeployment:  trackedDeployment("FINALIZED", "CANCELED", ""),
+			wantLastHandled: "a",
+			wantEvents:      []string{"Warning/DeploymentFailed"},
+			wantMessage:     []string{"not started by the provider", deploymentGUID},
 			wantWrites:      1,
 		},
 		"TransitionOpensPendingRestart": {
@@ -319,6 +334,11 @@ func TestObserveDeployment(t *testing.T) {
 					t.Errorf("event message %v does not contain %q", rec.events, s)
 				}
 			}
+			for _, s := range tc.wantNoMessage {
+				if len(rec.events) > 0 && strings.Contains(rec.events[0].Message, s) {
+					t.Errorf("event message %q contains %q", rec.events[0].Message, s)
+				}
+			}
 			if writes != tc.wantWrites {
 				t.Errorf("status writes = %d, want %d", writes, tc.wantWrites)
 			}
@@ -345,7 +365,7 @@ func observedStatus(state string) modifier {
 }
 
 func TestUpdateRestart(t *testing.T) {
-	stamped := map[string]*string{"crossplane-restart-sha256": ptr.To(stampA)}
+	stamped := map[string]*string{app.RestartStampAnnotation: ptr.To(stampA)}
 	conflict := errors.New("conflict")
 	// An earlier restart's deployment, still in status.
 	previous := trackedDeployment("FINALIZED", "DEPLOYED", "z")
@@ -391,8 +411,8 @@ func TestUpdateRestart(t *testing.T) {
 				m.On("List", mock.Anything).Return([]*cfresource.Deployment{}, nil)
 				m.On("Create", mock.MatchedBy(func(r *cfresource.DeploymentCreate) bool {
 					return r.Strategy == "rolling" && r.Relationships.App.Data.GUID == guid &&
-						r.Metadata != nil && r.Metadata.Annotations["crossplane-restart-sha256"] != nil &&
-						*r.Metadata.Annotations["crossplane-restart-sha256"] == stampA
+						r.Metadata != nil && r.Metadata.Annotations[app.RestartStampAnnotation] != nil &&
+						*r.Metadata.Annotations[app.RestartStampAnnotation] == stampA
 				})).Return(cfDeployment("ACTIVE", "DEPLOYING", stamped), nil).Once()
 			},
 			wantDeployment:  trackedDeployment("ACTIVE", "DEPLOYING", "a"),

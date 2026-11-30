@@ -19,7 +19,7 @@ const (
 
 	// RestartStampAnnotation holds the hex SHA-256 of the restart value on the CF
 	// deployment, so the provider finds its own deployment after a lost status save.
-	RestartStampAnnotation = "crossplane-restart-sha256"
+	RestartStampAnnotation = "cloudfoundry.crossplane.io/restart-sha256"
 
 	// DeploymentStrategyRolling is the CF rolling deployment strategy.
 	DeploymentStrategyRolling = "rolling"

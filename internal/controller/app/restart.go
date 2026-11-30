@@ -79,10 +79,14 @@ func (c *external) observeDeployment(ctx context.Context, cr *v1alpha1.App) erro
 
 // finalEvent reports the outcome of a final deployment.
 func finalEvent(d *v1alpha1.AppDeploymentObservation) event.Event {
-	if d.Reason == app.DeploymentReasonDeployed {
-		return event.Normal(reasonDeploymentSucceeded, fmt.Sprintf("%s deployment %s finished", d.Strategy, d.GUID))
+	name := fmt.Sprintf("%s deployment %s", d.Strategy, d.GUID)
+	if d.Restart == "" {
+		name += " (not started by the provider)"
 	}
-	return event.Warning(reasonDeploymentFailed, fmt.Errorf("%s deployment %s ended with reason %s", d.Strategy, d.GUID, d.Reason))
+	if d.Reason == app.DeploymentReasonDeployed {
+		return event.Normal(reasonDeploymentSucceeded, name+" finished")
+	}
+	return event.Warning(reasonDeploymentFailed, fmt.Errorf("%s ended with reason %s", name, d.Reason))
 }
 
 // saveThenEmit saves d and lastHandled, then emits e. A failed save is undone
