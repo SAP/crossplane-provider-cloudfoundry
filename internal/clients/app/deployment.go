@@ -21,6 +21,13 @@ const (
 	// deployment, so the provider finds its own deployment after a lost status save.
 	RestartStampAnnotation = "cloudfoundry.crossplane.io/restart-sha256"
 
+	// SpecStampAnnotation holds the spec fingerprint on a CF deployment that rolls
+	// out a spec change, so the provider finds its own deployment after a lost status save.
+	SpecStampAnnotation = "cloudfoundry.crossplane.io/spec-sha256"
+
+	// StrategyNone keeps today's behaviour; the rolling strategy reuses DeploymentStrategyRolling.
+	StrategyNone = "none"
+
 	// DeploymentStrategyRolling is the CF rolling deployment strategy.
 	DeploymentStrategyRolling = "rolling"
 
@@ -32,6 +39,21 @@ const (
 	DeploymentReasonDeployed = "DEPLOYED"
 	// DeploymentReasonNotFound marks a tracked deployment that no longer exists in CF.
 	DeploymentReasonNotFound = "NOT_FOUND"
+	// DeploymentReasonCanceled is the CF status reason of a canceled deployment.
+	DeploymentReasonCanceled = "CANCELED"
+	// DeploymentReasonSuperseded is the CF status reason of a deployment replaced by a newer one.
+	DeploymentReasonSuperseded = "SUPERSEDED"
+)
+
+// Outcomes of status.atProvider.lastRollout and lastRestart.
+const (
+	OutcomePending     = "Pending"
+	OutcomeDeploying   = "Deploying"
+	OutcomeSucceeded   = "Succeeded"
+	OutcomeFailed      = "Failed"
+	OutcomeInterrupted = "Interrupted"
+	OutcomeSkipped     = "Skipped"
+	OutcomeBaseline    = "Baseline"
 )
 
 // DeploymentClient defines the interface to communicate with Cloud Foundry deployments.
@@ -58,22 +80,71 @@ func RestartStamp(restart string) string {
 
 // IsRestartDeployment reports whether the deployment was started for the restart value.
 func IsRestartDeployment(d *resource.Deployment, restart string) bool {
+	return hasStamp(d, RestartStampAnnotation, RestartStamp(restart))
+}
+
+// IsSpecDeployment reports whether the deployment rolls out the spec fingerprint.
+func IsSpecDeployment(d *resource.Deployment, spec string) bool {
+	return hasStamp(d, SpecStampAnnotation, spec)
+}
+
+// hasStamp reports whether the deployment carries the annotation key with value.
+func hasStamp(d *resource.Deployment, key, value string) bool {
 	if d.Metadata == nil {
 		return false
 	}
-	stamp := d.Metadata.Annotations[RestartStampAnnotation]
-	return stamp != nil && *stamp == RestartStamp(restart)
+	stamp := d.Metadata.Annotations[key]
+	return stamp != nil && *stamp == value
+}
+
+// IsRolling reports whether spec changes roll out as a CF rolling deployment.
+func IsRolling(spec v1alpha1.AppParameters) bool {
+	return ptr.Deref(spec.Strategy, StrategyNone) == DeploymentStrategyRolling
+}
+
+// RolloutOutcome maps the reason of a final spec deployment to its lastRollout outcome.
+func RolloutOutcome(reason string) string {
+	switch reason {
+	case DeploymentReasonDeployed:
+		return OutcomeSucceeded
+	case DeploymentReasonSuperseded, DeploymentReasonNotFound:
+		return OutcomeInterrupted
+	default:
+		return OutcomeFailed
+	}
+}
+
+// RestartOutcome maps the reason of a final restart deployment to its lastRestart outcome.
+func RestartOutcome(reason string) string {
+	if reason == DeploymentReasonDeployed {
+		return OutcomeSucceeded
+	}
+	return OutcomeFailed
+}
+
+// RolloutSettled reports whether no spec rollout is in flight or left unfinished.
+func RolloutSettled(r *v1alpha1.AppRolloutObservation) bool {
+	if r == nil {
+		return true
+	}
+	switch r.Outcome {
+	case OutcomeSucceeded, OutcomeSkipped, OutcomeBaseline:
+		return true
+	default:
+		return false
+	}
 }
 
 // NewDeploymentObservation maps a CF deployment to its observation.
-// restart is the restart value that started it, empty if unknown.
-func NewDeploymentObservation(d *resource.Deployment, restart string) *v1alpha1.AppDeploymentObservation {
+// spec and restart are the spec fingerprint and restart value that started it, empty if unknown.
+func NewDeploymentObservation(d *resource.Deployment, spec, restart string) *v1alpha1.AppDeploymentObservation {
 	o := &v1alpha1.AppDeploymentObservation{
 		GUID:      d.GUID,
 		Strategy:  d.Strategy,
 		State:     d.Status.Value,
 		Reason:    d.Status.Reason,
 		CreatedAt: ptr.To(d.CreatedAt.Format(time.RFC3339)),
+		Spec:      spec,
 		Restart:   restart,
 	}
 	if details := d.Status.Details; details != nil {
@@ -104,12 +175,21 @@ func (c *Client) LatestDeployment(ctx context.Context, appGUID string) (*resourc
 	return deployments[0], nil
 }
 
-// StartRollingRestart creates a rolling deployment of the app's current
-// droplet, stamped with the restart value.
-func (c *Client) StartRollingRestart(ctx context.Context, appGUID, restart string) (*resource.Deployment, error) {
+// StartRollingDeployment creates a rolling deployment of the app, stamped with
+// the spec fingerprint and the restart value. An empty droplet deploys the app's
+// current droplet; an empty spec or restart omits that stamp.
+func (c *Client) StartRollingDeployment(ctx context.Context, appGUID, droplet, spec, restart string) (*resource.Deployment, error) {
 	create := resource.NewDeploymentCreate(appGUID)
 	create.Strategy = DeploymentStrategyRolling
+	if droplet != "" {
+		create.Droplet = &resource.Relationship{GUID: droplet}
+	}
 	create.Metadata = resource.NewMetadata()
-	create.Metadata.SetAnnotation("", RestartStampAnnotation, RestartStamp(restart))
+	if spec != "" {
+		create.Metadata.SetAnnotation("", SpecStampAnnotation, spec)
+	}
+	if restart != "" {
+		create.Metadata.SetAnnotation("", RestartStampAnnotation, RestartStamp(restart))
+	}
 	return c.Deployments.Create(ctx, create)
 }

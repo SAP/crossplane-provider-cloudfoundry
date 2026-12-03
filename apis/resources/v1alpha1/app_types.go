@@ -32,7 +32,48 @@ type AppObservation struct {
 	// The last value of the `app.cloudfoundry.crossplane.io/restart` annotation the provider acted on.
 	LastHandledRestart string `json:"lastHandledRestart,omitempty"`
 
+	// The last spec change the provider rolled out with `strategy: rolling`. Its `outcome` is one of:
+	// `Pending`: the intent is saved, the deployment is not created yet;
+	// `Deploying`: the deployment is running;
+	// `Succeeded`: the deployment finished;
+	// `Failed`: the deployment ended with any Cloud Foundry reason other than `DEPLOYED`, `SUPERSEDED` and `NOT_FOUND` (for example `CANCELED` or `DEGENERATE`);
+	// `Interrupted`: a newer deployment superseded it (Cloud Foundry reason `SUPERSEDED`), or it no longer exists (`NOT_FOUND`);
+	// `Skipped`: the app is stopped, so the change was applied without a deployment;
+	// `Baseline`: Cloud Foundry already matched the spec, so no deployment was needed.
+	LastRollout *AppRolloutObservation `json:"lastRollout,omitempty"`
+
+	// The last restart the provider handled for the `app.cloudfoundry.crossplane.io/restart` annotation. Its `outcome` is one of:
+	// `Deploying`: the deployment is running;
+	// `Succeeded`: the deployment finished;
+	// `Failed`: the deployment did not finish;
+	// `Skipped`: the app is stopped, so no restart was needed.
+	LastRestart *AppRestartObservation `json:"lastRestart,omitempty"`
+
 	ResourceMetadata `json:",inline"`
+}
+
+// AppRolloutObservation records a spec change rolled out as a Cloud Foundry rolling deployment.
+type AppRolloutObservation struct {
+	// The fingerprint of the spec being rolled out.
+	Spec string `json:"spec,omitempty"`
+
+	// The GUID of the deployment; empty when no deployment was created.
+	Deployment string `json:"deployment,omitempty"`
+
+	// The outcome of the rollout: `Pending`, `Deploying`, `Succeeded`, `Failed`, `Interrupted`, `Skipped` or `Baseline`.
+	Outcome string `json:"outcome,omitempty"`
+}
+
+// AppRestartObservation records a rolling restart requested with the `app.cloudfoundry.crossplane.io/restart` annotation.
+type AppRestartObservation struct {
+	// The restart annotation value.
+	Value string `json:"value,omitempty"`
+
+	// The GUID of the deployment; empty when no deployment was created.
+	Deployment string `json:"deployment,omitempty"`
+
+	// The outcome of the restart: `Deploying`, `Succeeded`, `Failed` or `Skipped`.
+	Outcome string `json:"outcome,omitempty"`
 }
 
 // AppDeploymentObservation represents a Cloud Foundry deployment of the application.
@@ -62,6 +103,9 @@ type AppDeploymentObservation struct {
 
 	// The `app.cloudfoundry.crossplane.io/restart` value that started this deployment; empty if the provider only waits on it.
 	Restart string `json:"restart,omitempty"`
+
+	// The spec fingerprint this deployment rolls out; empty for a restart or a deployment the provider did not start.
+	Spec string `json:"spec,omitempty"`
 }
 
 // AppRouteObservation represents an observed route for the application.
@@ -91,6 +135,13 @@ type AppParameters struct {
 	// +kubebuilder:validation:Enum=docker
 	// +kubebuilder:default=docker
 	Lifecycle string `json:"lifecycle,omitempty"`
+
+	// How spec changes that need new instances reach the running app.
+	// `none` keeps the default behaviour; `rolling` rolls them out as one Cloud Foundry rolling deployment.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Enum=none;rolling
+	// +kubebuilder:default=none
+	Strategy *string `json:"strategy,omitempty"`
 
 	SpaceReference `json:",inline"`
 

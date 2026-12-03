@@ -510,6 +510,15 @@ spec:
                             type: string
                         type: object
                     type: object
+                  strategy:
+                    default: none
+                    description: |-
+                      How spec changes that need new instances reach the running app.
+                      `none` keeps the default behaviour; `rolling` rolls them out as one Cloud Foundry rolling deployment.
+                    enum:
+                    - none
+                    - rolling
+                    type: string
                 required:
                 - name
                 type: object
@@ -648,6 +657,11 @@ spec:
                           value that started this deployment; empty if the provider
                           only waits on it.
                         type: string
+                      spec:
+                        description: The spec fingerprint this deployment rolls out;
+                          empty for a restart or a deployment the provider did not
+                          start.
+                        type: string
                       state:
                         description: 'The Cloud Foundry `status.value` of the deployment:
                           `ACTIVE` or `FINALIZED`.'
@@ -670,6 +684,49 @@ spec:
                     description: The last value of the `app.cloudfoundry.crossplane.io/restart`
                       annotation the provider acted on.
                     type: string
+                  lastRestart:
+                    description: |-
+                      The last restart the provider handled for the `app.cloudfoundry.crossplane.io/restart` annotation. Its `outcome` is one of:
+                      `Deploying`: the deployment is running;
+                      `Succeeded`: the deployment finished;
+                      `Failed`: the deployment did not finish;
+                      `Skipped`: the app is stopped, so no restart was needed.
+                    properties:
+                      deployment:
+                        description: The GUID of the deployment; empty when no deployment
+                          was created.
+                        type: string
+                      outcome:
+                        description: 'The outcome of the restart: `Deploying`, `Succeeded`,
+                          `Failed` or `Skipped`.'
+                        type: string
+                      value:
+                        description: The restart annotation value.
+                        type: string
+                    type: object
+                  lastRollout:
+                    description: |-
+                      The last spec change the provider rolled out with `strategy: rolling`. Its `outcome` is one of:
+                      `Pending`: the intent is saved, the deployment is not created yet;
+                      `Deploying`: the deployment is running;
+                      `Succeeded`: the deployment finished;
+                      `Failed`: the deployment ended with any Cloud Foundry reason other than `DEPLOYED`, `SUPERSEDED` and `NOT_FOUND` (for example `CANCELED` or `DEGENERATE`);
+                      `Interrupted`: a newer deployment superseded it (Cloud Foundry reason `SUPERSEDED`), or it no longer exists (`NOT_FOUND`);
+                      `Skipped`: the app is stopped, so the change was applied without a deployment;
+                      `Baseline`: Cloud Foundry already matched the spec, so no deployment was needed.
+                    properties:
+                      deployment:
+                        description: The GUID of the deployment; empty when no deployment
+                          was created.
+                        type: string
+                      outcome:
+                        description: 'The outcome of the rollout: `Pending`, `Deploying`,
+                          `Succeeded`, `Failed`, `Interrupted`, `Skipped` or `Baseline`.'
+                        type: string
+                      spec:
+                        description: The fingerprint of the spec being rolled out.
+                        type: string
+                    type: object
                   name:
                     description: The `name` of the application.
                     type: string

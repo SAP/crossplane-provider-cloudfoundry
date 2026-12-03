@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"time"
 
 	cfresource "github.com/cloudfoundry/go-cfclient/v3/resource"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
@@ -111,6 +112,14 @@ type external struct {
 	client   *app.Client
 	kube     k8s.Client
 	recorder event.Recorder
+	nowFn    func() time.Time
+}
+
+func (c *external) now() time.Time {
+	if c.nowFn != nil {
+		return c.nowFn().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // Observe managed resource
@@ -146,14 +155,15 @@ func (c *external) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 		return managed.ExternalObservation{}, errors.Wrap(err, errObserveResource)
 	}
 
-	isUpToDate, err := c.updateObservedStatus(ctx, cr, res)
+	prevReady := cr.GetCondition(xpv2.TypeReady)
+	changes, err := c.updateObservedStatus(ctx, cr, res)
 	if err != nil {
-		return managed.ExternalObservation{}, err
+		return managed.ExternalObservation{}, keepRolloutReady(cr, prevReady, err)
 	}
 
-	isUpToDate, err = c.deploymentUpToDate(ctx, cr, isUpToDate)
+	isUpToDate, err := c.upToDate(ctx, cr, changes, prevReady)
 	if err != nil {
-		return managed.ExternalObservation{}, err
+		return managed.ExternalObservation{}, keepRolloutReady(cr, prevReady, err)
 	}
 
 	return managed.ExternalObservation{
@@ -163,21 +173,43 @@ func (c *external) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 	}, nil
 }
 
-func (c *external) updateObservedStatus(ctx context.Context, cr *v1alpha1.App, res *cfresource.App) (bool, error) {
+// keepRolloutReady restores the Ready condition prevReady of a rolling App
+// before Observe returns err: the runtime saves status after the error, and
+// the app state set meanwhile would report an active rollout as Ready=True.
+// GetCondition returns a reasonless Unknown placeholder when nothing is
+// stored; that is never restored.
+func keepRolloutReady(cr *v1alpha1.App, prevReady xpv2.Condition, err error) error {
+	if app.IsRolling(cr.Spec.ForProvider) && prevReady.Reason != "" {
+		cr.SetConditions(prevReady)
+	}
+	return err
+}
+
+// upToDate reports whether the observed app matches the spec; prevReady is
+// the Ready condition before this Observe.
+func (c *external) upToDate(ctx context.Context, cr *v1alpha1.App, changes *app.ChangeDetection, prevReady xpv2.Condition) (bool, error) {
+	if app.IsRolling(cr.Spec.ForProvider) {
+		return c.observeRollout(ctx, cr, changes, prevReady)
+	}
+	return c.deploymentUpToDate(ctx, cr, !changes.HasChanges())
+}
+
+func (c *external) updateObservedStatus(ctx context.Context, cr *v1alpha1.App, res *cfresource.App) (*app.ChangeDetection, error) {
 	// Preserve previously observed routes so they survive a transient
 	// failure from the Routes API.
 	prevRoutes := cr.Status.AtProvider.Routes
 	// Deployment tracking is owned by the provider, not observed from the app.
-	prevDeployment := cr.Status.AtProvider.Deployment
-	prevLastHandledRestart := cr.Status.AtProvider.LastHandledRestart
+	prev := cr.Status.AtProvider
 
 	// Update the status of the resource
 	cr.Status.AtProvider = app.GenerateObservation(res)
-	cr.Status.AtProvider.Deployment = prevDeployment
-	cr.Status.AtProvider.LastHandledRestart = prevLastHandledRestart
+	cr.Status.AtProvider.Deployment = prev.Deployment
+	cr.Status.AtProvider.LastHandledRestart = prev.LastHandledRestart
+	cr.Status.AtProvider.LastRollout = prev.LastRollout
+	cr.Status.AtProvider.LastRestart = prev.LastRestart
 	appManifest, err := c.client.GenerateManifest(ctx, res.GUID)
 	if err != nil {
-		return false, errors.Wrap(err, errObserveResource)
+		return nil, errors.Wrap(err, errObserveResource)
 	}
 	cr.Status.AtProvider.AppManifest = appManifest
 
@@ -201,7 +233,7 @@ func (c *external) updateObservedStatus(ctx context.Context, cr *v1alpha1.App, r
 		cr.SetConditions(xpv2.Unavailable())
 	}
 
-	return app.IsUpToDate(cr, cr.Spec.ForProvider, cr.Status.AtProvider)
+	return app.DetectChanges(cr, cr.Spec.ForProvider, cr.Status.AtProvider)
 }
 
 // Create managed resource
@@ -241,30 +273,38 @@ func (c *external) Update(ctx context.Context, mg resource.Managed) (managed.Ext
 	}
 	guid := meta.GetExternalName(cr)
 
-	// Before spec changes, because CF rejects process updates during a rollout.
-	restart, pending := app.PendingRestart(cr)
-	if pending {
-		tracked, err := c.recoverRestart(ctx, cr, restart)
-		if err != nil || tracked {
-			return managed.ExternalUpdate{}, err
-		}
-	}
-
 	changes, err := app.DetectChanges(cr, cr.Spec.ForProvider, cr.Status.AtProvider)
 	if err != nil {
 		return managed.ExternalUpdate{}, errors.Wrap(err, errUpdateResource+": Failed to detect changes")
 	}
 
+	if app.IsRolling(cr.Spec.ForProvider) {
+		return managed.ExternalUpdate{}, c.updateRollout(ctx, cr, guid, changes)
+	}
+	return managed.ExternalUpdate{}, c.updatePush(ctx, cr, guid, changes)
+}
+
+// updatePush applies spec changes by pushing the app, then a pending restart.
+func (c *external) updatePush(ctx context.Context, cr *v1alpha1.App, guid string, changes *app.ChangeDetection) error {
+	// Before spec changes, because CF rejects process updates during a rollout.
+	restart, pending := app.PendingRestart(cr)
+	if pending {
+		handled, err := c.recoverDeployment(ctx, cr, work{restart: restart})
+		if err != nil || handled {
+			return err
+		}
+	}
+
 	// Spec changes first; the restart follows once Observe has seen them.
 	if changes.HasChanges() {
-		return managed.ExternalUpdate{}, c.applyAppUpdates(ctx, guid, cr, changes)
+		return c.applyAppUpdates(ctx, guid, cr, changes)
 	}
 
 	if pending {
-		return managed.ExternalUpdate{}, c.startRestart(ctx, cr, restart)
+		return c.startRestart(ctx, cr, restart)
 	}
 
-	return managed.ExternalUpdate{}, nil
+	return nil
 }
 
 func (c *external) applyAppUpdates(ctx context.Context, guid string, cr *v1alpha1.App, changes *app.ChangeDetection) error {
@@ -275,6 +315,12 @@ func (c *external) applyAppUpdates(ctx context.Context, guid string, cr *v1alpha
 
 	if err := c.updateEnvironmentIfChanged(ctx, guid, cr, changes, dockerChanged); err != nil {
 		return err
+	}
+
+	// The new image or environment runs now, so a rollout recorded before a
+	// switch to strategy none no longer describes the app.
+	if dockerChanged || changes.HasField("environment") {
+		cr.Status.AtProvider.LastRollout = nil
 	}
 
 	if !changes.HasOtherChanges("docker_image", "environment") {
@@ -305,12 +351,8 @@ func (c *external) updateEnvironmentIfChanged(ctx context.Context, guid string, 
 // updateDockerImage pushes a new docker image for the app.
 // It refuses to convert an app that is not a docker app (for example an adopted buildpack app).
 func (c *external) updateDockerImage(ctx context.Context, guid string, cr *v1alpha1.App) error {
-	isDocker, err := app.IsDockerApp(cr.Status.AtProvider)
-	if err != nil {
-		return errors.Wrap(err, errUpdateResource)
-	}
-	if !isDocker {
-		return errors.New(errUpdateResource + ": " + errNotDockerApp)
+	if err := requireDockerApp(cr.Status.AtProvider); err != nil {
+		return err
 	}
 	dockerCredentials, err := getDockerCredential(ctx, c.kube, cr.Spec.ForProvider)
 	if err != nil {
@@ -320,11 +362,41 @@ func (c *external) updateDockerImage(ctx context.Context, guid string, cr *v1alp
 	return errors.Wrap(err, errUpdateResource)
 }
 
-// updateEnvVars updates the environment variables of the app via the CF API directly.
-// It sets new/updated vars and sends nil for vars that exist in CF but were removed from spec.
+// requireDockerApp refuses to put a docker image on an app that is not a docker app.
+func requireDockerApp(status v1alpha1.AppObservation) error {
+	isDocker, err := app.IsDockerApp(status)
+	if err != nil {
+		return errors.Wrap(err, errUpdateResource)
+	}
+	if !isDocker {
+		return errors.New(errUpdateResource + ": " + errNotDockerApp)
+	}
+	return nil
+}
+
+// updateEnvVars sets the environment variables (setEnvVars) and restarts the app.
 // If the app is currently STOPPED, the restart is skipped (env vars take effect on next start).
 // If dockerAlsoChanged is true, the restart is also skipped because the docker push already restarted the app.
 func (c *external) updateEnvVars(ctx context.Context, guid string, cr *v1alpha1.App, dockerAlsoChanged bool) error {
+	if err := c.setEnvVars(ctx, guid, cr); err != nil {
+		return err
+	}
+	// Restart the app so the updated environment takes effect in the running process.
+	// Skip if the app is stopped (env vars take effect on next start) or if
+	// docker was also updated (the push already restarted the app).
+	if cr.Status.AtProvider.State == "STOPPED" || dockerAlsoChanged {
+		return nil
+	}
+	if _, err := c.client.Stop(ctx, guid); err != nil {
+		return errors.Wrap(err, errUpdateResource)
+	}
+	_, err := c.client.Start(ctx, guid)
+	return errors.Wrap(err, errUpdateResource)
+}
+
+// setEnvVars updates the environment variables of the app via the CF API directly.
+// It sets new/updated vars and sends nil for vars that exist in CF but were removed from spec.
+func (c *external) setEnvVars(ctx context.Context, guid string, cr *v1alpha1.App) error {
 	// Build desired env vars from spec
 	envVars := map[string]*string{}
 	for k, v := range cr.Spec.ForProvider.Environment {
@@ -342,19 +414,6 @@ func (c *external) updateEnvVars(ctx context.Context, guid string, cr *v1alpha1.
 		}
 	}
 	_, err = c.client.SetEnvironmentVariables(ctx, guid, envVars)
-	if err != nil {
-		return errors.Wrap(err, errUpdateResource)
-	}
-	// Restart the app so the updated environment takes effect in the running process.
-	// Skip if the app is stopped (env vars take effect on next start) or if
-	// docker was also updated (the push already restarted the app).
-	if cr.Status.AtProvider.State == "STOPPED" || dockerAlsoChanged {
-		return nil
-	}
-	if _, err = c.client.Stop(ctx, guid); err != nil {
-		return errors.Wrap(err, errUpdateResource)
-	}
-	_, err = c.client.Start(ctx, guid)
 	return errors.Wrap(err, errUpdateResource)
 }
 

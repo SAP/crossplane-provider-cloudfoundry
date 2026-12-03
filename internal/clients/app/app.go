@@ -53,6 +53,8 @@ type Client struct {
 	RouteFetcher
 	// Deployments is a named field: embedding would collide with AppClient's Create and Get.
 	Deployments DeploymentClient
+	// Rollouts is a named field, like Deployments.
+	Rollouts RolloutClient
 }
 
 // NewAppClient returns a new AppClient.
@@ -64,6 +66,7 @@ func NewAppClient(client *client.Client) *Client {
 		ServiceCredentialBinding: servicecredentialbinding.NewClient(client),
 		RouteFetcher:             client.Routes,
 		Deployments:              client.Deployments,
+		Rollouts:                 NewRolloutClient(client),
 	}
 }
 
@@ -236,6 +239,8 @@ func IsDockerApp(status v1alpha1.AppObservation) (bool, error) {
 // DetectChanges determines what fields have changed between spec and status.
 // Metadata drift uses BuildMetadata(mg, ...), so missing default annotations
 // and leftover legacy default labels trigger an Update.
+// Under strategy rolling it also reports processes, readiness, log_rate_limit
+// and instances changes (see detectRollingChanges).
 func DetectChanges(mg xpresource.Managed, spec v1alpha1.AppParameters, status v1alpha1.AppObservation) (*ChangeDetection, error) {
 	changes := &ChangeDetection{
 		ChangedFields: make(map[string]struct{}),
@@ -272,22 +277,16 @@ func DetectChanges(mg xpresource.Managed, spec v1alpha1.AppParameters, status v1
 		changes.ChangedFields["metadata"] = struct{}{}
 	}
 
+	if err := detectRollingChanges(spec, appManifest, changes); err != nil {
+		return nil, err
+	}
+
 	return changes, nil
 }
 
 func metadataChanged(mg xpresource.Managed, spec v1alpha1.AppParameters, status v1alpha1.AppObservation) bool {
 	desired := metadata.BuildMetadata(mg, spec.Labels, spec.Annotations)
 	return !metadata.IsMetadataUpToDate(desired.Labels, desired.Annotations, status.Labels, status.Annotations)
-}
-
-// IsUpToDate checks whether current state is up-to-date compared to the given
-// spec and managed-resource-derived metadata.
-func IsUpToDate(mg xpresource.Managed, spec v1alpha1.AppParameters, status v1alpha1.AppObservation) (bool, error) {
-	changes, err := DetectChanges(mg, spec, status)
-	if err != nil {
-		return false, err
-	}
-	return !changes.HasChanges(), nil
 }
 
 // DiffServiceBindings checks whether current state is up-to-date compared to the given
