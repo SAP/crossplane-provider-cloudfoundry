@@ -375,6 +375,7 @@ The possible values are:
 -   `orgrole`
 -   `serviceinstance`
 -   `space`
+-   `spacequota`
 -   `spacerole`
 
 
@@ -453,6 +454,18 @@ When exporting *App* resource kinds, the `app` parameter value specifies regular
 | Config file key      | `serviceinstance`   |
 
 When exporting *ServiceInstance* resource kinds, the `serviceinstance` parameter value specifies regular expressions that the *ServiceInstance* names must match.
+
+<a id="spacequota"></a>
+
+##### SpaceQuota
+
+| Type                 | []string       |
+|-------------------- |-------------- |
+| CLI flag             | `--spacequota` |
+| Environment variable | -              |
+| Config file key      | `spacequota`   |
+
+When exporting *SpaceQuota* resource kinds, the `spacequota` parameter value specifies regular expressions that the *SpaceQuota* names must match. Only space quotas of the organizations selected by the organization (`--org`) parameter are exported. Space quotas assigned to spaces are only exported if at least one of those spaces is selected by the space (`--space`) parameter; unassigned space quotas are always exported.
 
 
 # Common Workflows
