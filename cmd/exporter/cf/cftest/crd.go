@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	apiextensionsinternal "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
@@ -75,12 +74,7 @@ func readCRD(t *testing.T, crdFile string) *apiextensionsv1.CustomResourceDefini
 	if crdFile != filepath.Base(crdFile) {
 		t.Fatalf("CRD file must be a file name in package/crds: %s", crdFile)
 	}
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot determine the location of the CRDs")
-	}
-	crdDir := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "..", "package", "crds")
-	data, err := os.ReadFile(filepath.Join(crdDir, crdFile)) //nolint:gosec // crdFile is checked to be a plain file name above.
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "package", "crds", crdFile)) //nolint:gosec // crdFile is checked to be a plain file name above.
 	if err != nil {
 		t.Fatalf("cannot read CRD: %v", err)
 	}
@@ -89,4 +83,27 @@ func readCRD(t *testing.T, crdFile string) *apiextensionsv1.CustomResourceDefini
 		t.Fatalf("cannot parse CRD %s: %v", crdFile, err)
 	}
 	return crd
+}
+
+// repoRoot returns the repository root, the closest directory with a
+// go.mod file above the working directory. go test runs tests in their
+// package directory, which works independent of build flags such as
+// -trimpath.
+func repoRoot(t *testing.T) string {
+	t.Helper()
+
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("cannot get working directory: %v", err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("cannot find the repository root: no go.mod found")
+		}
+		dir = parent
+	}
 }
