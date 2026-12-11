@@ -2,6 +2,7 @@ package spacerole
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
@@ -31,6 +32,14 @@ func convertSpaceRoleResource(ctx context.Context, cfClient *client.Client, spRo
 
 	sRole.CloneComment(spRole.ResourceWithComment)
 
+	roleType, ok := userrole.SpaceRoleType(spRole.Type)
+	if !ok {
+		roleType = spRole.Type
+		erra := erratt.New(fmt.Sprintf("unsupported space role type: %s", spRole.Type)).With("spaceRole-name", spRole.GenerateK8sResourceName())
+		evHandler.Warn(erra)
+		sRole.AddComment(erra.Error())
+	}
+
 	sRole.SetResource(&v1alpha1.SpaceRole{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       v1alpha1.SpaceRole_Kind,
@@ -50,7 +59,7 @@ func convertSpaceRoleResource(ctx context.Context, cfClient *client.Client, spRo
 			},
 			ForProvider: v1alpha1.SpaceRoleParameters{
 				SpaceReference: spaceReference,
-				Type:           spRole.Type,
+				Type:           roleType,
 				Origin:         spRole.Origin,
 				Username:       ptr.Deref(spRole.Username, ""),
 			},
