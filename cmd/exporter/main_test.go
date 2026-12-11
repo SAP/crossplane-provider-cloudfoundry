@@ -354,3 +354,40 @@ func (p testConfigParam) IsSet() bool {
 func (testConfigParam) AttachToCommand(*cobra.Command) {}
 
 func (testConfigParam) BindConfiguration(*cobra.Command) {}
+
+// bindConfigFile binds the --all flag, the kind and org selectors, and
+// reads a YAML config file, like xp-clifford does before running export.
+func bindConfigFile(t *testing.T, configFile string) {
+	t.Helper()
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+
+	command := &cobra.Command{}
+	for _, param := range []configparam.ConfigParam{allParam, export.ResourceKindParam, org.Param()} {
+		param.AttachToCommand(command)
+		param.BindConfiguration(command)
+	}
+	viper.SetConfigType("yaml")
+	require.NoError(t, viper.ReadConfig(strings.NewReader(configFile)))
+	applyConfigFileAliases()
+}
+
+func TestExportAllRejectsKindsFromConfigFile(t *testing.T) {
+	for _, key := range []string{"kind", export.ResourceKindParam.GetName()} {
+		t.Run(key, func(t *testing.T) {
+			bindConfigFile(t, "all: true\norganization:\n  - ^my-org$\n"+key+":\n  - app\n")
+
+			params := configparam.ParamList{export.ResourceKindParam}
+			err := validateExportAllOptions(allParam.Value(), org.IsSelectorSet(), params)
+
+			require.ErrorContains(t, err, "--all cannot be combined with explicit resource selectors: --kind")
+		})
+	}
+}
+
+func TestKindConfigFileKeySelectsKinds(t *testing.T) {
+	bindConfigFile(t, "kind:\n  - app\n  - space\n")
+
+	require.True(t, export.ResourceKindParam.IsSet())
+	require.Equal(t, []string{"app", "space"}, export.ResourceKindParam.Value())
+}
