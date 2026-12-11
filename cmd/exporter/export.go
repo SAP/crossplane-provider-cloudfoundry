@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -40,7 +41,7 @@ var (
 func exportCmd(ctx context.Context, evHandler export.EventHandler) error {
 	defer evHandler.Stop()
 
-	if err := validateExportAllOptions(allParam.Value(), export.GetConfigParams()); err != nil {
+	if err := validateExportAllOptions(allParam.Value(), org.IsSelectorSet(), export.GetConfigParams()); err != nil {
 		return erratt.Errorf("invalid export selection: %w", err)
 	}
 
@@ -97,7 +98,10 @@ func validateExportAllOrgSelection(selectAll bool, selectedOrgCount int) error {
 	return fmt.Errorf("--all requires the org selector to match exactly one org; matched %d", selectedOrgCount)
 }
 
-func validateExportAllOptions(selectAll bool, configParams configparam.ParamList) error {
+// validateExportAllOptions checks the configuration of an --all export
+// before connecting to CF. --all must not prompt, so the org selector
+// must be set, and no other resource selector may be set.
+func validateExportAllOptions(selectAll, orgSet bool, configParams configparam.ParamList) error {
 	if !selectAll {
 		return nil
 	}
@@ -117,12 +121,14 @@ func validateExportAllOptions(selectAll bool, configParams configparam.ParamList
 			conflicts = append(conflicts, flagName)
 		}
 	}
-	if len(conflicts) == 0 {
-		return nil
+	if len(conflicts) > 0 {
+		sort.Strings(conflicts)
+		return fmt.Errorf("--all cannot be combined with explicit resource selectors: %s", strings.Join(conflicts, ", "))
 	}
-
-	sort.Strings(conflicts)
-	return fmt.Errorf("--all cannot be combined with explicit resource selectors: %s", strings.Join(conflicts, ", "))
+	if !orgSet {
+		return errors.New("--all requires the org selector to be set, e.g. --org '^my-org$'")
+	}
+	return nil
 }
 
 func exportAllConflictFlagName(param configparam.ConfigParam) (string, bool) {
