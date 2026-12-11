@@ -12,7 +12,6 @@ import (
 	"github.com/SAP/xp-clifford/cli/configparam"
 	"github.com/SAP/xp-clifford/cli/export"
 	"github.com/SAP/xp-clifford/erratt"
-	"github.com/SAP/xp-clifford/parsan"
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
@@ -54,16 +53,14 @@ func (r *res) GetExternalName() string {
 	return r.GUID
 }
 
+// GenerateK8sResourceName returns the name of the exported ServiceInstance
+// resource in the format <name>.<GUID>. Service instance names are only
+// unique within a space, so the GUID keeps the names of the cluster-scoped
+// resources unique.
 func (r *res) GenerateK8sResourceName() string {
-	name := r.Name
-	names := parsan.ParseAndSanitize(
-		name,
-		parsan.RFC1035LowerSubdomain,
-	)
-	if len(names) == 0 {
-		r.AddComment(fmt.Sprintf("error sanitizing name: %s", name))
-	} else {
-		name = names[0]
+	name, err := resources.GenerateK8sResourceName(r.GUID, r.Name)
+	if err != nil {
+		r.AddComment(fmt.Sprintf("error sanitizing name: %s", r.Name))
 	}
 	return name
 }

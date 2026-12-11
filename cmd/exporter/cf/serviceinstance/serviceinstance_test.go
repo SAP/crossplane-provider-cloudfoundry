@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
+	cpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 
@@ -66,4 +67,95 @@ func TestGet_SelectsServiceInstances(t *testing.T) {
 			}
 		})
 	}
+}
+
+type recordingEventHandler struct {
+	resources []cpresource.Object
+}
+
+func (*recordingEventHandler) Warn(error) {}
+
+func (h *recordingEventHandler) Resource(r cpresource.Object) {
+	h.resources = append(h.resources, r)
+}
+
+func (*recordingEventHandler) Stop() {}
+
+// exportTwoDBInstances exports two user-provided service instances named
+// db from the spaces dev and prod, and returns the names of the exported
+// ServiceInstance resources.
+func exportTwoDBInstances(t *testing.T, options resources.Options) []string {
+	t.Helper()
+	viper.Reset()
+	org.Reset()
+	space.Reset()
+	Reset()
+	t.Cleanup(func() {
+		viper.Reset()
+		org.Reset()
+		space.Reset()
+		Reset()
+	})
+	viper.Set(org.KindName, []string{".*"})
+	if !options.SelectAll {
+		viper.Set(space.KindName, []string{".*"})
+		viper.Set(param.GetName(), []string{"db"})
+	}
+
+	const (
+		devGUID  = "11111111-1111-1111-1111-111111111111"
+		prodGUID = "22222222-2222-2222-2222-222222222222"
+	)
+	cfClient, srv := cftest.NewClient(t)
+	srv.Handle("/v3/organizations", func(*http.Request) any {
+		return []*resource.Organization{{Name: "my-org", Resource: resource.Resource{GUID: "org-1"}}}
+	})
+	srv.Handle("/v3/spaces", func(*http.Request) any {
+		return []*resource.Space{
+			{Name: "dev", Resource: resource.Resource{GUID: "space-dev"}},
+			{Name: "prod", Resource: resource.Resource{GUID: "space-prod"}},
+		}
+	})
+	srv.Handle("/v3/service_instances", func(*http.Request) any {
+		newInstance := func(guid, spaceGUID string) *resource.ServiceInstance {
+			return &resource.ServiceInstance{
+				Name:     "db",
+				Type:     "user-provided",
+				Resource: resource.Resource{GUID: guid},
+				Metadata: &resource.Metadata{},
+				Relationships: resource.ServiceInstanceRelationships{
+					Space: &resource.ToOneRelationship{Data: &resource.Relationship{GUID: spaceGUID}},
+				},
+			}
+		}
+		return []*resource.ServiceInstance{
+			newInstance(devGUID, "space-dev"),
+			newInstance(prodGUID, "space-prod"),
+		}
+	})
+	srv.HandleRaw("/v3/service_instances/"+devGUID+"/credentials", "{}")
+	srv.HandleRaw("/v3/service_instances/"+prodGUID+"/credentials", "{}")
+
+	evHandler := &recordingEventHandler{}
+	require.NoError(t, serviceinstance{}.Export(context.Background(), cfClient, evHandler, options))
+
+	names := make([]string, len(evHandler.resources))
+	for i, r := range evHandler.resources {
+		names[i] = r.GetName()
+	}
+	return names
+}
+
+func TestSameNamedServiceInstancesInDifferentSpacesGetUniqueNames(t *testing.T) {
+	want := []string{
+		"db.x11111111-1111-1111-1111-111111111111",
+		"db.x22222222-2222-2222-2222-222222222222",
+	}
+
+	t.Run("export all", func(t *testing.T) {
+		require.Equal(t, want, exportTwoDBInstances(t, resources.Options{SelectAll: true}))
+	})
+	t.Run("selective export", func(t *testing.T) {
+		require.Equal(t, want, exportTwoDBInstances(t, resources.Options{}))
+	})
 }

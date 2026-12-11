@@ -19,13 +19,17 @@ import (
 type Server struct {
 	mu       sync.Mutex
 	handlers map[string]func(*http.Request) any
+	raw      map[string]string
 	requests []*http.Request
 }
 
 // NewClient starts a fake CF API and returns a client connected to it.
 func NewClient(t *testing.T) (*client.Client, *Server) {
 	t.Helper()
-	s := &Server{handlers: map[string]func(*http.Request) any{}}
+	s := &Server{
+		handlers: map[string]func(*http.Request) any{},
+		raw:      map[string]string{},
+	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
 
@@ -49,6 +53,14 @@ func (s *Server) Handle(path string, resources func(*http.Request) any) {
 	s.handlers[path] = resources
 }
 
+// HandleRaw registers a non-list endpoint that returns body as YAML,
+// like "/v3/apps/<guid>/manifest".
+func (s *Server) HandleRaw(path, body string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.raw[path] = body
+}
+
 // Requests returns the recorded requests for the given path.
 func (s *Server) Requests(path string) []*http.Request {
 	s.mu.Lock()
@@ -66,7 +78,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests = append(s.requests, r)
 	handler, ok := s.handlers[r.URL.Path]
+	raw, isRaw := s.raw[r.URL.Path]
 	s.mu.Unlock()
+
+	if isRaw {
+		w.Header().Set("Content-Type", "application/x-yaml")
+		_, _ = w.Write([]byte(raw))
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if r.URL.Path == "/" {
