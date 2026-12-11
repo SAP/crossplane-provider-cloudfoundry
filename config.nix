@@ -3,7 +3,7 @@
   exporter-cli = {
     name = "xpcf";
     version = "0.0.1-alpha2";
-    vendorHash = "sha256-bw0hWCDBL0U6//juCMLxFOu89zVIgkngndB2wEmyWUs=";
+    vendorHash = "sha256-He9ADhOIt/ysAGBQqCpTq4QKa7dwKdg8MHeUr2lia+w=";
     # vendorHash = lib.fakeHash;
     meta = {
       description = "xpcf is a CLI tool for exporting existing resources as Crossplane managed resources";

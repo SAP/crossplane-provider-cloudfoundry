@@ -2,6 +2,7 @@ package orgrole
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
@@ -17,6 +18,10 @@ import (
 )
 
 func convertOrgRoleResource(ctx context.Context, cfClient *client.Client, orgRole *userrole.Role, evHandler export.EventHandler, resolveReferences bool) *yaml.ResourceWithComment {
+	roleType, roleTypeOK := userrole.OrgRoleType(orgRole.Type)
+	if !roleTypeOK {
+		roleType = orgRole.Type
+	}
 	managedOrgRole := &v1alpha1.OrgRole{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       v1alpha1.OrgRole_Kind,
@@ -35,7 +40,7 @@ func convertOrgRoleResource(ctx context.Context, cfClient *client.Client, orgRol
 				},
 			},
 			ForProvider: v1alpha1.OrgRoleParameters{
-				Type:     orgRole.Type,
+				Type:     roleType,
 				Origin:   orgRole.Origin,
 				Username: ptr.Deref(orgRole.Username, ""),
 			},
@@ -43,6 +48,11 @@ func convertOrgRoleResource(ctx context.Context, cfClient *client.Client, orgRol
 	}
 	orgRoleWithComment := yaml.NewResourceWithComment(managedOrgRole)
 	orgRoleWithComment.CloneComment(orgRole.ResourceWithComment)
+	if !roleTypeOK {
+		erra := erratt.New(fmt.Sprintf("unsupported org role type: %s", orgRole.Type)).With("orgRole-name", orgRole.GenerateK8sResourceName())
+		evHandler.Warn(erra)
+		orgRoleWithComment.AddComment(erra.Error())
+	}
 
 	managedOrgRole.Spec.ForProvider.OrgReference = v1alpha1.OrgReference{
 		Org: &orgRole.Relationships.Org.Data.GUID,
