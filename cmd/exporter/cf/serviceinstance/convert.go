@@ -104,9 +104,9 @@ func convertServiceInstanceResource(ctx context.Context, cfClient *client.Client
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: serviceInstance.GetName(),
+			Name: serviceInstance.GenerateK8sResourceName(),
 			Annotations: map[string]string{
-				"crossplane.io/external-name": serviceInstance.GetGUID(),
+				"crossplane.io/external-name": serviceInstance.GetExternalName(),
 			},
 		},
 		Spec: v1alpha1.ServiceInstanceSpec{
@@ -165,7 +165,7 @@ func convertServiceInstanceResource(ctx context.Context, cfClient *client.Client
 
 	if resolveReferences {
 		if err := space.ResolveReference(ctx, cfClient, &managedSI.Spec.ForProvider.SpaceReference); err != nil {
-			erra := erratt.Errorf("cannot resolve space reference: %w", err).With("serviceinstance-name", serviceInstance.GetName())
+			erra := erratt.Errorf("cannot resolve space reference: %w", err).With("serviceinstance-name", serviceInstance.GenerateK8sResourceName())
 			evHandler.Warn(erra)
 		}
 	}

@@ -17,16 +17,16 @@ import (
 )
 
 func convertSpaceResource(ctx context.Context, cfClient *client.Client, space *res, evHandler export.EventHandler, resolveReferences bool) *yaml.ResourceWithComment {
-	slog.Debug("converting space", "name", space.GetName())
+	slog.Debug("converting space", "name", space.Name)
 	managedSpace := &v1alpha1.Space{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       v1alpha1.Space_Kind,
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: space.GetName(),
+			Name: space.GenerateK8sResourceName(),
 			Annotations: map[string]string{
-				"crossplane.io/external-name": space.GetGUID(),
+				"crossplane.io/external-name": space.GetExternalName(),
 			},
 		},
 		Spec: v1alpha1.SpaceSpec{

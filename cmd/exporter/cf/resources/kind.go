@@ -19,11 +19,11 @@ type Kind interface {
 	Param() configparam.ConfigParam
 	// Export method performs the export operation of a resource
 	// kind. The method first identifies the resources that are to
-	// be exportd using the values of the related configuration
+	// be exported using the values of the related configuration
 	// parameters. Then it collects the resource definitions
 	// through the cfClient. Finally, the resources are exported
 	// using the eventHandler.
-	Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, resolveReferences bool) error
+	Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, options Options) error
 }
 
 var kinds = map[string]Kind{}
@@ -33,25 +33,25 @@ func RegisterKind(kind Kind) {
 	kinds[kind.KindName()] = kind
 }
 
-// ConfigParams function returns the configuration parameters of all
-// registered resource kinds.
+// ConfigParams returns the selector configuration parameter for every
+// registered resource kind, ordered by kind name.
 func ConfigParams() []configparam.ConfigParam {
 	result := make([]configparam.ConfigParam, 0, len(kinds))
-	for _, kind := range kinds {
-		if p := kind.Param(); p != nil {
+	for _, name := range KindNames() {
+		if p := kinds[name].Param(); p != nil {
 			result = append(result, p)
 		}
 	}
 	return result
 }
 
-// KindNames function returns the names of the registered kinds.
+// KindNames function returns the sorted names of the registered kinds.
 func KindNames() []string {
-	return slices.Collect(maps.Keys(kinds))
+	return slices.Sorted(maps.Keys(kinds))
 }
 
 // ExportFn returns the export function of a given kind.
-func ExportFn(kind string) func(context.Context, *client.Client, export.EventHandler, bool) error {
+func ExportFn(kind string) func(context.Context, *client.Client, export.EventHandler, Options) error {
 	resource, ok := kinds[kind]
 	if !ok || resource == nil {
 		return nil

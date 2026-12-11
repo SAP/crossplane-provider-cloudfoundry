@@ -27,7 +27,7 @@ func convertDockerField(app *res, managedApp *v1alpha1.App, appManifest *operati
 
 	if docker == nil {
 		return erratt.New("invalid application manifest: missing docker",
-			"app-name", app.GetName(),
+			"app-name", app.GenerateK8sResourceName(),
 			"app-manifest", appManifest)
 	}
 
@@ -36,12 +36,12 @@ func convertDockerField(app *res, managedApp *v1alpha1.App, appManifest *operati
 	}
 	if username := docker.Username; username != "" {
 		secretNames := parsan.ParseAndSanitize(
-			fmt.Sprintf("%s.docker-credentials", app.GetName()),
+			fmt.Sprintf("%s.docker-credentials", app.GenerateK8sResourceName()),
 			parsan.RFC1035SubdomainRelaxed)
 		if len(secretNames) == 0 {
 			erra := erratt.New(
 				"cannot sanitize docker credentials secret name",
-				"app-name", app.GetName(),
+				"app-name", app.GenerateK8sResourceName(),
 			)
 			evHandler.Warn(erra)
 		} else {
@@ -143,9 +143,9 @@ func convertAppResource(ctx context.Context, cfClient *client.Client, app *res, 
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: app.GetName(),
+			Name: app.GenerateK8sResourceName(),
 			Annotations: map[string]string{
-				"crossplane.io/external-name": app.GetGUID(),
+				"crossplane.io/external-name": app.GetExternalName(),
 			},
 		},
 		Spec: v1alpha1.AppSpec{
@@ -185,13 +185,13 @@ func convertAppResource(ctx context.Context, cfClient *client.Client, app *res, 
 			app.Lifecycle.Type))
 	}
 
-	appManifest, err := getAppManifest(ctx, cfClient, app.GetGUID())
+	appManifest, err := getAppManifest(ctx, cfClient, app.GetID())
 	if err != nil {
-		erra := erratt.Errorf("cannot get app manifest: %w", err).With("app-name", app.GetName())
+		erra := erratt.Errorf("cannot get app manifest: %w", err).With("app-name", app.GenerateK8sResourceName())
 		evHandler.Warn(erra)
 		appWithComment.AddComment(erra.Error())
 	} else if appManifest != nil {
-		slog.Debug("app manifest fetched", "app-manifest", appManifest, "app-name", app.GetName())
+		slog.Debug("app manifest fetched", "app-manifest", appManifest, "app-name", app.GenerateK8sResourceName())
 
 		if isDocker {
 			err = convertDockerField(app, managedApp, appManifest, evHandler)
@@ -209,7 +209,7 @@ func convertAppResource(ctx context.Context, cfClient *client.Client, app *res, 
 	}
 	if resolveReferences {
 		if err := space.ResolveReference(ctx, cfClient, &managedApp.Spec.ForProvider.SpaceReference); err != nil {
-			erra := erratt.Errorf("cannot resolve space reference: %w", err).With("app-name", app.GetName())
+			erra := erratt.Errorf("cannot resolve space reference: %w", err).With("app-name", app.GenerateK8sResourceName())
 			evHandler.Warn(erra)
 		}
 	}
