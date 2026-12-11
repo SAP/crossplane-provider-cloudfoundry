@@ -438,6 +438,13 @@ A resource is exported if any of the values selects it. If a parameter is not se
 Selectors build on each other: spaces are selected from the selected organizations, and apps and service instances from the selected spaces. If no organization is selected, no spaces are selected either, and so on.
 
 
+<a id="resource-names"></a>
+
+##### Resource Names
+
+Apps, service instances, and roles only have unique names within a space or organization in *Cloud Foundry*, but the exported resources are cluster-scoped. Therefore, the names of exported *App*, *ServiceInstance*, *OrgRole*, and *SpaceRole* resources get the *Cloud Foundry* GUID as a suffix, for example `worker.x11111111-1111-1111-1111-111111111111`. The suffix keeps the names unique and stable across re-exports.
+
+
 <a id="org"></a>
 
 ##### Org
