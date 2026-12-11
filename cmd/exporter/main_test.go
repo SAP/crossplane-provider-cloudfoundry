@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 )
 
@@ -115,6 +116,7 @@ func TestExportCmdContinuesAfterFailingKind(t *testing.T) {
 func TestExportCmdExportAllExportsEveryKind(t *testing.T) {
 	stubExportDependencies(t, func() (int, error) { return 1, nil })
 	viper.Set(allParam.GetName(), true)
+	viper.Set(org.KindName, []string{"^my-org$"})
 	selectResourceKinds = func(context.Context) ([]string, error) {
 		return nil, errors.New("kind selector must not be invoked")
 	}
@@ -130,6 +132,20 @@ func TestExportCmdExportAllExportsEveryKind(t *testing.T) {
 
 	require.NoError(t, exportCmd(context.Background(), noopEventHandler{}))
 	require.Equal(t, resources.KindNames(), exportedKinds)
+}
+
+func TestExportCmdExportAllWithoutOrgFailsBeforeConnecting(t *testing.T) {
+	stubExportDependencies(t, func() (int, error) {
+		return 0, errors.New("org selection must not be invoked")
+	})
+	newCfClient = func(context.Context) (*client.Client, error) {
+		return nil, errors.New("CF must not be contacted")
+	}
+	viper.Set(allParam.GetName(), true)
+
+	err := exportCmd(context.Background(), noopEventHandler{})
+
+	require.ErrorContains(t, err, "--all requires the org selector to be set")
 }
 
 func TestValidateExportAllOrgSelection(t *testing.T) {
@@ -165,7 +181,17 @@ func TestValidateExportAllOptions(t *testing.T) {
 			resolveRefencesParam.GetName(): true,
 		})
 
-		require.NoError(t, validateExportAllOptions(true, params))
+		require.NoError(t, validateExportAllOptions(true, true, params))
+	})
+
+	t.Run("rejects a missing org selector", func(t *testing.T) {
+		params := testConfigParams(map[string]bool{resolveRefencesParam.GetName(): true})
+
+		require.ErrorContains(t, validateExportAllOptions(true, false, params), "--all requires the org selector to be set")
+	})
+
+	t.Run("allows a missing org selector when all is disabled", func(t *testing.T) {
+		require.NoError(t, validateExportAllOptions(false, false, nil))
 	})
 
 	t.Run("allows selective resource selectors when all is disabled", func(t *testing.T) {
@@ -174,7 +200,7 @@ func TestValidateExportAllOptions(t *testing.T) {
 			"serviceinstance":                  true,
 		})
 
-		require.NoError(t, validateExportAllOptions(false, params))
+		require.NoError(t, validateExportAllOptions(false, true, params))
 	})
 
 	t.Run("rejects kind selector", func(t *testing.T) {
@@ -182,7 +208,7 @@ func TestValidateExportAllOptions(t *testing.T) {
 			export.ResourceKindParam.GetName(): true,
 		})
 
-		require.ErrorContains(t, validateExportAllOptions(true, params), "--kind")
+		require.ErrorContains(t, validateExportAllOptions(true, true, params), "--kind")
 	})
 
 	for _, kind := range resources.KindNames() {
@@ -195,7 +221,7 @@ func TestValidateExportAllOptions(t *testing.T) {
 		t.Run("rejects "+kind+" selector", func(t *testing.T) {
 			params := testConfigParams(map[string]bool{kind: true})
 
-			require.ErrorContains(t, validateExportAllOptions(true, params), "--"+kind)
+			require.ErrorContains(t, validateExportAllOptions(true, true, params), "--"+kind)
 		})
 	}
 }

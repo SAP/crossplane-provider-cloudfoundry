@@ -36,6 +36,12 @@ func Reset() {
 	orgCache = nil
 }
 
+// IsSelectorSet reports whether the org selector is configured, so that
+// the orgs can be selected without prompting.
+func IsSelectorSet() bool {
+	return param.IsSet()
+}
+
 type res struct {
 	*resource.Organization
 	*yaml.ResourceWithComment
