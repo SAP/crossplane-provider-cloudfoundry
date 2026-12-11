@@ -42,6 +42,11 @@ func IsSelectorSet() bool {
 	return param.IsSet()
 }
 
+// Param returns the org selector. Intended for tests.
+func Param() *configparam.StringSliceParam {
+	return param
+}
+
 type res struct {
 	*resource.Organization
 	*yaml.ResourceWithComment

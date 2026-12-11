@@ -16,6 +16,7 @@ import (
 	"github.com/SAP/xp-clifford/cli/export"
 	"github.com/SAP/xp-clifford/erratt"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
+	"github.com/spf13/viper"
 )
 
 var (
@@ -41,6 +42,7 @@ var (
 func exportCmd(ctx context.Context, evHandler export.EventHandler) error {
 	defer evHandler.Stop()
 
+	applyConfigFileAliases()
 	if err := validateExportAllOptions(allParam.Value(), org.IsSelectorSet(), export.GetConfigParams()); err != nil {
 		return erratt.Errorf("invalid export selection: %w", err)
 	}
@@ -88,6 +90,18 @@ func exportCmd(ctx context.Context, evHandler export.EventHandler) error {
 		}
 	}
 	return nil
+}
+
+// kindConfigFileKey is the documented config file key of the resource
+// kind parameter. xp-clifford binds the parameter, the --kind flag and the
+// KIND environment variable to the key "exported kinds" instead.
+const kindConfigFileKey = "kind"
+
+// applyConfigFileAliases maps the documented config file keys to the keys
+// xp-clifford uses. It must run after the config file is read, because a
+// Viper alias only moves values that are already loaded.
+func applyConfigFileAliases() {
+	viper.RegisterAlias(kindConfigFileKey, export.ResourceKindParam.GetName())
 }
 
 func validateExportAllOrgSelection(selectAll bool, selectedOrgCount int) error {
