@@ -25,7 +25,7 @@ func convertSpaceRoleResource(ctx context.Context, cfClient *client.Client, spRo
 
 	if resolveReferences {
 		if err := space.ResolveReference(ctx, cfClient, &spaceReference); err != nil {
-			evHandler.Warn(erratt.Errorf("cannot resolve space reference: %w", err).With("spaceRole-name", spRole.GetName(), "space-guid", spRole.Relationships.Space.Data.GUID))
+			evHandler.Warn(erratt.Errorf("cannot resolve space reference: %w", err).With("spaceRole-name", spRole.GenerateK8sResourceName(), "space-guid", spRole.Relationships.Space.Data.GUID))
 		}
 	}
 
@@ -37,9 +37,9 @@ func convertSpaceRoleResource(ctx context.Context, cfClient *client.Client, spRo
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: spRole.GetName(),
+			Name: spRole.GenerateK8sResourceName(),
 			Annotations: map[string]string{
-				"crossplane.io/external-name": spRole.GetGUID(),
+				"crossplane.io/external-name": spRole.GetExternalName(),
 			},
 		},
 		Spec: v1alpha1.SpaceRoleSpec{

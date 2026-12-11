@@ -7,32 +7,35 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"time"
 
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/guidname"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 
 	"github.com/SAP/xp-clifford/cli/configparam"
 	"github.com/SAP/xp-clifford/cli/export"
 	"github.com/SAP/xp-clifford/erratt"
-	"github.com/SAP/xp-clifford/mkcontainer"
 	"github.com/SAP/xp-clifford/parsan"
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
 )
 
+const KindName = "app"
+
 var (
-	c     mkcontainer.TypedContainer[*res]
-	param = configparam.StringSlice("app", "Filter for Cloud Foundry apps").
-		WithFlagName("app")
+	appCache resources.ResourceCache[*res]
+	param    = configparam.StringSlice(KindName, "Cloud Foundry app GUID or regex expression for name.").
+			WithFlagName(KindName)
 )
 
 func init() {
 	resources.RegisterKind(app{})
+}
+
+// Reset clears the memoized app cache. Intended for tests.
+func Reset() {
+	appCache = nil
 }
 
 // res wraps a Cloud Foundry App with comment metadata for YAML export.
@@ -41,14 +44,26 @@ type res struct {
 	*yaml.ResourceWithComment
 }
 
-// GetGUID returns the Cloud Foundry GUID of the application.
-func (r *res) GetGUID() string {
+var _ resources.CfResource = &res{}
+
+// GetID returns the Cloud Foundry GUID of the application.
+func (r *res) GetID() string {
 	return r.GUID
 }
 
-// GetName returns the sanitized name of the application suitable for Kubernetes resources.
+// GetDisplayName returns the Cloud Foundry name of the application.
+func (r *res) GetDisplayName() string {
+	return r.Name
+}
+
+// GetExternalName returns the external name of the exported App resource.
+func (r *res) GetExternalName() string {
+	return r.GUID
+}
+
+// GenerateK8sResourceName returns the sanitized name of the application suitable for Kubernetes resources.
 // If sanitization fails, a warning comment is added to the resource.
-func (r *res) GetName() string {
+func (r *res) GenerateK8sResourceName() string {
 	name := r.Name
 	names := parsan.ParseAndSanitize(name, parsan.RFC1035LowerSubdomain)
 	if len(names) == 0 {
@@ -76,20 +91,20 @@ func (a app) KindName() string {
 
 // Export fetches CF applications, converts them to Crossplane resources, and emits them via the event handler.
 // It filters apps by organization/space and processes each matching application.
-func (a app) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, resolveReferences bool) error {
-	apps, err := Get(ctx, cfClient)
+func (a app) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, options resources.Options) error {
+	apps, err := Get(ctx, cfClient, options)
 	if err != nil {
 		return err
 	}
-	if apps.IsEmpty() {
+	if apps.Len() == 0 {
 		evHandler.Warn(erratt.New("no apps found", "apps", param.Value()))
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	for _, app := range apps.AllByGUIDs() {
+	for _, app := range apps.All() {
 		slog.Debug("exporting app", "name", app.Name)
-		if converted := convertAppResource(ctx, cfClient, app, evHandler, resolveReferences); converted != nil {
+		if converted := convertAppResource(ctx, cfClient, app, evHandler, options.ResolveReferences); converted != nil {
 			evHandler.Resource(converted)
 		}
 	}
@@ -97,110 +112,41 @@ func (a app) Export(ctx context.Context, cfClient *client.Client, evHandler expo
 	return nil
 }
 
-// getAllNamesFn returns a function that fetches all app names for the given org/space GUIDs.
-func getAllNamesFn(ctx context.Context, cfClient *client.Client, orgGuids, spaceGuids []string) func() ([]string, error) {
-	return func() ([]string, error) {
-		resources, err := getAll(ctx, cfClient, orgGuids, spaceGuids, []string{})
-		if err != nil {
-			return nil, err
-		}
-		names := make([]string, len(resources))
-		for i, res := range resources {
-			names[i] = guidname.NewName(res).String()
-		}
-		return names, nil
-	}
-}
-
-// Get returns all CF applications matching the configured filter criteria.
+// Get returns the CF applications in the selected spaces that are selected by the user.
 // Results are cached for subsequent calls. It prompts for app selection if none are specified.
-func Get(ctx context.Context, cfClient *client.Client) (mkcontainer.TypedContainer[*res], error) {
-	if c != nil {
-		return c, nil
+func Get(ctx context.Context, cfClient *client.Client, options resources.Options) (resources.ResourceCache[*res], error) {
+	if appCache != nil {
+		return appCache, nil
 	}
-	orgs, err := org.Get(ctx, cfClient)
-	if err != nil {
-		return nil, err
-	}
-	spaces, err := space.Get(ctx, cfClient)
+	spaces, err := space.Get(ctx, cfClient, options)
 	if err != nil {
 		return nil, err
 	}
 
-	param.WithPossibleValuesFn(getAllNamesFn(ctx, cfClient, orgs.GetGUIDs(), spaces.GetGUIDs()))
-
-	selectedApps, err := param.ValueOrAsk(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	appNames := make([]string, len(selectedApps))
-	for i, appName := range selectedApps {
-		name, err := guidname.ParseName(appName)
+	cache := resources.NewResourceCache[*res]()
+	// Without selected spaces there are no apps to select. Listing
+	// without a space filter would return every app visible to the user.
+	if spaces.Len() > 0 {
+		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		listOptions := client.NewAppListOptions()
+		listOptions.SpaceGUIDs.Values = spaces.AllIDs()
+		apps, err := cfClient.Applications.ListAll(ctx, listOptions)
 		if err != nil {
-			return nil, err
+			return nil, erratt.Errorf("cannot get apps: %w", err)
 		}
-		appNames[i] = name.Name
+		for _, a := range apps {
+			cache.Set(&res{
+				App:                 a,
+				ResourceWithComment: yaml.NewResourceWithComment(nil),
+			})
+		}
 	}
-	slog.Debug("apps selected", "apps", selectedApps, "appNames", appNames)
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	apps, err := getAll(ctx,
-		cfClient,
-		orgs.GetGUIDs(),
-		spaces.GetGUIDs(),
-		appNames,
-	)
-	if err != nil {
+
+	if err := resources.SelectCache(ctx, cache, param, options); err != nil {
 		return nil, err
 	}
-	c = mkcontainer.NewTyped[*res]()
-	c.Store(apps...)
-	slog.Debug("apps collected", "apps", c.GetNames())
-	return c, nil
-}
-
-// getAll retrieves applications from the CF API and filters them by the provided name patterns.
-// Supports regex matching for app names. If appNames is empty, matches all applications.
-func getAll(ctx context.Context, cfClient *client.Client, orgGuids, spaceGuids, appNames []string) ([]*res, error) {
-	var nameRxs []*regexp.Regexp
-
-	if len(appNames) > 0 {
-		for _, appName := range appNames {
-			slog.Debug("processing app", "name", appName)
-			rx, err := regexp.Compile(appName)
-			if err != nil {
-				return nil, erratt.Errorf("cannot compile name to regexp: %w", err).With("appName", appName)
-			}
-			nameRxs = append(nameRxs, rx)
-		}
-	} else {
-		nameRxs = []*regexp.Regexp{
-			regexp.MustCompile(`.*`),
-		}
-	}
-
-	listOptions := client.NewAppListOptions()
-	if len(orgGuids) > 0 {
-		listOptions.OrganizationGUIDs.Values = orgGuids
-		listOptions.SpaceGUIDs.Values = spaceGuids
-	}
-	apps, err := cfClient.Applications.ListAll(ctx, listOptions)
-	if err != nil {
-		return nil, err
-	}
-
-	var results []*res
-	for _, app := range apps {
-		for _, nameRx := range nameRxs {
-			if nameRx.MatchString(app.Name) {
-				slog.Debug("matching app found", "rx", nameRx.String(), "found", app.Name)
-				results = append(results, &res{
-					ResourceWithComment: yaml.NewResourceWithComment(nil),
-					App:                 app,
-				})
-			}
-		}
-	}
-	return results, nil
+	slog.Debug("apps selected", "apps", cache.AllIDs())
+	appCache = cache
+	return appCache, nil
 }

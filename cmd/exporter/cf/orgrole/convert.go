@@ -23,9 +23,9 @@ func convertOrgRoleResource(ctx context.Context, cfClient *client.Client, orgRol
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: orgRole.GetName(),
+			Name: orgRole.GenerateK8sResourceName(),
 			Annotations: map[string]string{
-				"crossplane.io/external-name": orgRole.GetGUID(),
+				"crossplane.io/external-name": orgRole.GetExternalName(),
 			},
 		},
 		Spec: v1alpha1.OrgRoleSpec{
@@ -50,7 +50,7 @@ func convertOrgRoleResource(ctx context.Context, cfClient *client.Client, orgRol
 
 	if resolveReferences {
 		if err := org.ResolveReference(ctx, cfClient, &managedOrgRole.Spec.ForProvider.OrgReference); err != nil {
-			evHandler.Warn(erratt.Errorf("cannot resolve org reference: %w", err).With("orgRole-name", orgRole.GetName(), "org-guid", orgRole.Relationships.Org.Data.GUID))
+			evHandler.Warn(erratt.Errorf("cannot resolve org reference: %w", err).With("orgRole-name", orgRole.GenerateK8sResourceName(), "org-guid", orgRole.Relationships.Org.Data.GUID))
 		}
 	}
 	return orgRoleWithComment
