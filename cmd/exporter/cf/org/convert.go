@@ -12,7 +12,7 @@ import (
 )
 
 func convertOrgResource(org *res) *yaml.ResourceWithComment {
-	slog.Debug("converting org", "name", org.GetName())
+	slog.Debug("converting org", "name", org.Name)
 	o := yaml.NewResourceWithComment(
 		&v1alpha1.Organization{
 			TypeMeta: metav1.TypeMeta{
@@ -20,9 +20,9 @@ func convertOrgResource(org *res) *yaml.ResourceWithComment {
 				APIVersion: v1alpha1.CRDGroupVersion.String(),
 			},
 			ObjectMeta: metav1.ObjectMeta{
-				Name: org.GetName(),
+				Name: org.GenerateK8sResourceName(),
 				Annotations: map[string]string{
-					"crossplane.io/external-name": org.GetGUID(),
+					"crossplane.io/external-name": org.GetExternalName(),
 				},
 			},
 			Spec: v1alpha1.OrgSpec{

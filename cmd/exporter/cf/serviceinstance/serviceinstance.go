@@ -4,32 +4,34 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"time"
 
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/guidname"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 
 	"github.com/SAP/xp-clifford/cli/configparam"
 	"github.com/SAP/xp-clifford/cli/export"
 	"github.com/SAP/xp-clifford/erratt"
-	"github.com/SAP/xp-clifford/mkcontainer"
-	"github.com/SAP/xp-clifford/parsan"
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
 )
 
+const KindName = "serviceinstance"
+
 var (
-	c     mkcontainer.Container
-	param = configparam.StringSlice("serviceinstance", "Filter for Cloud Foundry service instances").
-		WithFlagName("serviceinstance")
+	instanceCache resources.ResourceCache[*res]
+	param         = configparam.StringSlice(KindName, "Cloud Foundry service instance GUID or regex expression for name.").
+			WithFlagName(KindName)
 )
 
 func init() {
 	resources.RegisterKind(serviceinstance{})
+}
+
+// Reset clears the memoized service instance cache. Intended for tests.
+func Reset() {
+	instanceCache = nil
 }
 
 type res struct {
@@ -37,20 +39,28 @@ type res struct {
 	*yaml.ResourceWithComment
 }
 
-func (r *res) GetGUID() string {
+var _ resources.CfResource = &res{}
+
+func (r *res) GetID() string {
 	return r.GUID
 }
 
-func (r *res) GetName() string {
-	name := r.Name
-	names := parsan.ParseAndSanitize(
-		name,
-		parsan.RFC1035LowerSubdomain,
-	)
-	if len(names) == 0 {
-		r.AddComment(fmt.Sprintf("error sanitizing name: %s", name))
-	} else {
-		name = names[0]
+func (r *res) GetDisplayName() string {
+	return r.Name
+}
+
+func (r *res) GetExternalName() string {
+	return r.GUID
+}
+
+// GenerateK8sResourceName returns the name of the exported ServiceInstance
+// resource in the format <name>.<GUID>. Service instance names are only
+// unique within a space, so the GUID keeps the names of the cluster-scoped
+// resources unique.
+func (r *res) GenerateK8sResourceName() string {
+	name, err := resources.GenerateK8sResourceName(r.GUID, r.Name)
+	if err != nil {
+		r.AddComment(fmt.Sprintf("error sanitizing name: %s", r.Name))
 	}
 	return name
 }
@@ -67,125 +77,60 @@ func (si serviceinstance) KindName() string {
 	return param.GetName()
 }
 
-func (si serviceinstance) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, resolveReferences bool) error {
-	serviceInstances, err := Get(ctx, cfClient)
+func (si serviceinstance) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, options resources.Options) error {
+	serviceInstances, err := Get(ctx, cfClient, options)
 	if err != nil {
 		return err
 	}
-	if serviceInstances.IsEmpty() {
+	if serviceInstances.Len() == 0 {
 		evHandler.Warn(erratt.New("no serviceinstance found", "serviceinstances", param.Value()))
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	for _, sInstance := range serviceInstances.AllByGUIDs() {
-		slog.Debug("exporting serviceinstance", "name", sInstance.(*res).Name)
-		evHandler.Resource(convertServiceInstanceResource(ctx, cfClient, sInstance.(*res), evHandler, resolveReferences))
+	for _, sInstance := range serviceInstances.All() {
+		slog.Debug("exporting serviceinstance", "name", sInstance.Name)
+		evHandler.Resource(convertServiceInstanceResource(ctx, cfClient, sInstance, evHandler, options.ResolveReferences))
 	}
 	return nil
 }
 
-func Get(ctx context.Context, cfClient *client.Client) (mkcontainer.Container, error) {
-	if c != nil {
-		return c, nil
+// Get returns the service instances in the selected spaces that are selected
+// by the user. Results are cached for subsequent calls.
+func Get(ctx context.Context, cfClient *client.Client, options resources.Options) (resources.ResourceCache[*res], error) {
+	if instanceCache != nil {
+		return instanceCache, nil
 	}
-
-	orgs, err := org.Get(ctx, cfClient)
+	spaces, err := space.Get(ctx, cfClient, options)
 	if err != nil {
 		return nil, err
 	}
 
-	spaces, err := space.Get(ctx, cfClient)
-	if err != nil {
-		return nil, err
-	}
-
-	param.WithPossibleValuesFn(getAllNamesFn(ctx, cfClient, orgs.GetGUIDs(), spaces.GetGUIDs()))
-
-	selectedServiceInstances, err := param.ValueOrAsk(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	serviceInstanceNames := make([]string, len(selectedServiceInstances))
-	for i, serviceInstanceName := range selectedServiceInstances {
-		name, err := guidname.ParseName(serviceInstanceName)
+	cache := resources.NewResourceCache[*res]()
+	// Without selected spaces there are no service instances to select.
+	// Listing without a space filter would return every service instance
+	// visible to the user.
+	if spaces.Len() > 0 {
+		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		listOptions := client.NewServiceInstanceListOptions()
+		listOptions.SpaceGUIDs.Values = spaces.AllIDs()
+		serviceInstances, err := cfClient.ServiceInstances.ListAll(ctx, listOptions)
 		if err != nil {
-			return nil, err
+			return nil, erratt.Errorf("cannot get service instances: %w", err)
 		}
-		serviceInstanceNames[i] = name.Name
+		for _, si := range serviceInstances {
+			cache.Set(&res{
+				ServiceInstance:     si,
+				ResourceWithComment: yaml.NewResourceWithComment(nil),
+			})
+		}
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	serviceInstances, err := getAll(ctx,
-		cfClient,
-		orgs.GetGUIDs(),
-		spaces.GetGUIDs(),
-		serviceInstanceNames,
-	)
-	if err != nil {
+	if err := resources.SelectCache(ctx, cache, param, options); err != nil {
 		return nil, err
 	}
-	c = mkcontainer.New()
-	c.Store(serviceInstances...)
-	slog.Debug("serviceinstances collected", "serviceinstances", c.GetNames())
-	return c, nil
-}
-
-func getAllNamesFn(ctx context.Context, cfClient *client.Client, orgGuids, spaceGuids []string) func() ([]string, error) {
-	return func() ([]string, error) {
-		resources, err := getAll(ctx, cfClient, orgGuids, spaceGuids, []string{})
-		if err != nil {
-			return nil, err
-		}
-		names := make([]string, len(resources))
-		for i, res := range resources {
-			names[i] = guidname.NewName(res).String()
-		}
-		return names, nil
-	}
-}
-
-func getAll(ctx context.Context, cfClient *client.Client, orgGuids, spaceGuids, serviceInstanceNames []string) ([]mkcontainer.Item, error) {
-	var nameRxs []*regexp.Regexp
-
-	if len(serviceInstanceNames) > 0 {
-		for _, serviceInstanceName := range serviceInstanceNames {
-			slog.Debug("processing serviceInstance", "name", serviceInstanceName)
-			rx, err := regexp.Compile(serviceInstanceName)
-			if err != nil {
-				return nil, erratt.Errorf("cannot compile name to regexp: %w", err).With("serviceInstanceName", serviceInstanceName)
-			}
-			nameRxs = append(nameRxs, rx)
-		}
-	} else {
-		nameRxs = []*regexp.Regexp{
-			regexp.MustCompile(`.*`),
-		}
-	}
-
-	listOptions := client.NewServiceInstanceListOptions()
-	if len(orgGuids) > 0 {
-		listOptions.OrganizationGUIDs.Values = orgGuids
-		listOptions.SpaceGUIDs.Values = spaceGuids
-	}
-	serviceInstances, err := cfClient.ServiceInstances.ListAll(ctx, listOptions)
-	if err != nil {
-		return nil, err
-	}
-
-	var results []mkcontainer.Item
-	for _, serviceInstance := range serviceInstances {
-		for _, nameRx := range nameRxs {
-			if nameRx.MatchString(serviceInstance.Name) {
-				slog.Debug("matching serviceInstance found", "rx", nameRx.String(), "found", serviceInstance.Name)
-				results = append(results, &res{
-					ResourceWithComment: yaml.NewResourceWithComment(nil),
-					ServiceInstance:     serviceInstance,
-				})
-			}
-		}
-	}
-	return results, nil
+	slog.Debug("serviceinstances selected", "serviceinstances", cache.AllIDs())
+	instanceCache = cache
+	return instanceCache, nil
 }

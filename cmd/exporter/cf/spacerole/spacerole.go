@@ -33,16 +33,16 @@ func (sr spaceRole) KindName() string {
 	return "spacerole"
 }
 
-func (sr spaceRole) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, resolveReferences bool) error {
-	spaceRoles, _, err := userrole.GetSpaceRoles(ctx, cfClient)
+func (sr spaceRole) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, options resources.Options) error {
+	spaceRoles, err := userrole.GetSpaceRoles(ctx, cfClient, options)
 	if err != nil {
 		return err
 	}
-	if spaceRoles.IsEmpty() {
+	if spaceRoles.Len() == 0 {
 		evHandler.Warn(erratt.New("no spacerole found"))
 	} else {
-		for _, spaceRole := range spaceRoles.AllByGUIDs() {
-			evHandler.Resource(convertSpaceRoleResource(ctx, cfClient, spaceRole, evHandler, resolveReferences))
+		for _, spaceRole := range spaceRoles.All() {
+			evHandler.Resource(convertSpaceRoleResource(ctx, cfClient, spaceRole, evHandler, options.ResolveReferences))
 		}
 	}
 	return nil

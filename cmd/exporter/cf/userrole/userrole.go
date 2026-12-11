@@ -6,44 +6,26 @@ import (
 	"time"
 
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 
 	"github.com/SAP/xp-clifford/erratt"
-	"github.com/SAP/xp-clifford/mkcontainer"
-	"github.com/SAP/xp-clifford/parsan"
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
 )
 
 var (
-	orgRoleCache   mkcontainer.TypedContainer[*Role]
-	orgUserCache   mkcontainer.TypedContainer[*user]
-	spaceRoleCache mkcontainer.TypedContainer[*Role]
-	spaceUserCache mkcontainer.TypedContainer[*user]
+	orgRoleCache   resources.ResourceCache[*Role]
+	spaceRoleCache resources.ResourceCache[*Role]
 )
 
 const defaultUserName = "undefined username"
 
-type user struct {
-	*resource.User
-	*yaml.ResourceWithComment
-}
-
-var (
-	_ mkcontainer.ItemWithGUID = &user{}
-	_ mkcontainer.ItemWithName = &user{}
-)
-
-func (u *user) GetGUID() string {
-	return u.GUID
-}
-
-func (u *user) GetName() string {
-	if name := u.Username; name != nil {
-		return *name
-	}
-	return defaultUserName
+// Reset clears the memoized role caches. Intended for tests.
+func Reset() {
+	orgRoleCache = nil
+	spaceRoleCache = nil
 }
 
 type Role struct {
@@ -52,108 +34,114 @@ type Role struct {
 	*yaml.ResourceWithComment
 }
 
-var (
-	_ mkcontainer.ItemWithGUID = &Role{}
-	_ mkcontainer.ItemWithName = &Role{}
-)
+var _ resources.CfResource = &Role{}
 
-func (r *Role) GetGUID() string {
+func (r *Role) GetID() string {
 	return r.Role.GUID
 }
 
-func (r *Role) GetName() string {
-	name := fmt.Sprintf("%s --- %s", *r.Username, r.Type)
-	names := parsan.ParseAndSanitize(
-		name,
-		parsan.RFC1035LowerSubdomain,
-	)
-	if len(names) == 0 {
-		r.AddComment(fmt.Sprintf("error sanitizing name: %s", name))
-	} else {
-		name = names[0]
+func (r *Role) GetDisplayName() string {
+	return fmt.Sprintf("%s.%s", r.username(), r.Type)
+}
+
+func (r *Role) username() string {
+	if r.User != nil && r.Username != nil {
+		return *r.Username
+	}
+	return defaultUserName
+}
+
+func (r *Role) GetExternalName() string {
+	return r.Role.GUID
+}
+
+// GenerateK8sResourceName returns the name of the exported role resource
+// in the format <username>.<role type>.<role GUID>. The GUID keeps names
+// unique, because a user has the same role type in many orgs and spaces.
+func (r *Role) GenerateK8sResourceName() string {
+	name, err := resources.GenerateK8sResourceName(r.Role.GUID, r.GetDisplayName())
+	if err != nil {
+		r.AddComment(fmt.Sprintf("cannot generate role resource name: %s", err))
 	}
 	return name
 }
 
-func GetOrgRoles(ctx context.Context, cfClient *client.Client) (mkcontainer.TypedContainer[*Role], mkcontainer.TypedContainer[*user], error) {
-	if orgUserCache != nil && orgRoleCache != nil {
-		return orgRoleCache, orgUserCache, nil
+// GetOrgRoles returns the roles in the selected organizations.
+func GetOrgRoles(ctx context.Context, cfClient *client.Client) (resources.ResourceCache[*Role], error) {
+	if orgRoleCache != nil {
+		return orgRoleCache, nil
 	}
 	orgs, err := org.Get(ctx, cfClient)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
+	cache := resources.NewResourceCache[*Role]()
+	// Without selected orgs there are no roles to export. Listing without
+	// an org filter would return every role visible to the user.
+	if orgs.Len() > 0 {
+		roles, err := getAll(ctx, cfClient, orgs.AllIDs(), nil)
+		if err != nil {
+			return nil, erratt.Errorf("cannot get roles and users: %w", err)
+		}
+		cache.Store(roles...)
+	}
+	orgRoleCache = cache
+	return orgRoleCache, nil
+}
+
+// GetSpaceRoles returns the roles in the selected spaces.
+func GetSpaceRoles(ctx context.Context, cfClient *client.Client, options resources.Options) (resources.ResourceCache[*Role], error) {
+	if spaceRoleCache != nil {
+		return spaceRoleCache, nil
+	}
+	spaces, err := space.Get(ctx, cfClient, options)
+	if err != nil {
+		return nil, err
+	}
+
+	cache := resources.NewResourceCache[*Role]()
+	// Without selected spaces there are no roles to export. Listing
+	// without a space filter would return every role visible to the user.
+	if spaces.Len() > 0 {
+		// Filter by spaces only: space roles have no organization
+		// relationship, and CF combines filters with AND, so adding an
+		// org filter would match no space role. The spaces are already
+		// restricted to the selected orgs.
+		roles, err := getAll(ctx, cfClient, nil, spaces.AllIDs())
+		if err != nil {
+			return nil, erratt.Errorf("cannot get roles and users: %w", err)
+		}
+		cache.Store(roles...)
+	}
+	spaceRoleCache = cache
+	return spaceRoleCache, nil
+}
+
+func getAll(ctx context.Context, cfClient *client.Client, orgGuids []string, spaceGuids []string) ([]*Role, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	roles, users, err := getAll(ctx, cfClient, orgs.GetGUIDs(), nil)
-	if err != nil {
-		return nil, nil, erratt.Errorf("cannot get roles and users: %w", err)
-	}
-	orgRoleCache = mkcontainer.NewTyped[*Role]()
-	orgUserCache = mkcontainer.NewTyped[*user]()
-	orgRoleCache.Store(roles...)
-	orgUserCache.Store(users...)
-	return orgRoleCache, orgUserCache, nil
-}
-
-func GetSpaceRoles(ctx context.Context, cfClient *client.Client) (mkcontainer.TypedContainer[*Role], mkcontainer.TypedContainer[*user], error) {
-	if spaceUserCache != nil || spaceRoleCache != nil {
-		return spaceRoleCache, spaceUserCache, nil
-	}
-
-	orgs, err := org.Get(ctx, cfClient)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	spaces, err := space.Get(ctx, cfClient)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-
-	roles, users, err := getAll(ctx, cfClient, orgs.GetGUIDs(), spaces.GetGUIDs())
-	if err != nil {
-		return nil, nil, erratt.Errorf("cannot get roles and users: %w", err)
-	}
-	spaceRoleCache = mkcontainer.NewTyped[*Role]()
-	spaceUserCache = mkcontainer.NewTyped[*user]()
-	spaceRoleCache.Store(roles...)
-	spaceUserCache.Store(users...)
-	return spaceRoleCache, spaceUserCache, nil
-}
-
-func getAll(ctx context.Context, cfClient *client.Client, orgGuids []string, spaceGuids []string) ([]*Role, []*user, error) {
 	listOptions := client.NewRoleListOptions()
 	listOptions.OrganizationGUIDs.EqualTo(orgGuids...)
 	listOptions.SpaceGUIDs.EqualTo(spaceGuids...)
 	roles, users, err := cfClient.Roles.ListIncludeUsersAll(ctx, listOptions)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	roleResults := make([]*Role, len(roles))
-	userResults := make([]*user, len(users))
-	userGUIDMap := map[string]*resource.User{}
-
-	for i, u := range users {
-		userResults[i] = &user{
-			User: u,
-		}
-		userGUIDMap[u.GUID] = u
+	usersByGUID := make(map[string]*resource.User, len(users))
+	for _, u := range users {
+		usersByGUID[u.GUID] = u
 	}
 
+	results := make([]*Role, len(roles))
 	for i, r := range roles {
-		roleResults[i] = &Role{
+		results[i] = &Role{
 			ResourceWithComment: yaml.NewResourceWithComment(nil),
 			Role:                r,
-			User:                userGUIDMap[r.Relationships.User.Data.GUID],
+			User:                usersByGUID[r.Relationships.User.Data.GUID],
 		}
 	}
-
-	return roleResults, userResults, nil
+	return results, nil
 }

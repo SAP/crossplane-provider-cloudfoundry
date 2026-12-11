@@ -2,6 +2,7 @@ package orgrole
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
@@ -17,15 +18,19 @@ import (
 )
 
 func convertOrgRoleResource(ctx context.Context, cfClient *client.Client, orgRole *userrole.Role, evHandler export.EventHandler, resolveReferences bool) *yaml.ResourceWithComment {
+	roleType, roleTypeOK := userrole.OrgRoleType(orgRole.Type)
+	if !roleTypeOK {
+		roleType = orgRole.Type
+	}
 	managedOrgRole := &v1alpha1.OrgRole{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       v1alpha1.OrgRole_Kind,
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: orgRole.GetName(),
+			Name: orgRole.GenerateK8sResourceName(),
 			Annotations: map[string]string{
-				"crossplane.io/external-name": orgRole.GetGUID(),
+				"crossplane.io/external-name": orgRole.GetExternalName(),
 			},
 		},
 		Spec: v1alpha1.OrgRoleSpec{
@@ -35,7 +40,7 @@ func convertOrgRoleResource(ctx context.Context, cfClient *client.Client, orgRol
 				},
 			},
 			ForProvider: v1alpha1.OrgRoleParameters{
-				Type:     orgRole.Type,
+				Type:     roleType,
 				Origin:   orgRole.Origin,
 				Username: ptr.Deref(orgRole.Username, ""),
 			},
@@ -43,6 +48,11 @@ func convertOrgRoleResource(ctx context.Context, cfClient *client.Client, orgRol
 	}
 	orgRoleWithComment := yaml.NewResourceWithComment(managedOrgRole)
 	orgRoleWithComment.CloneComment(orgRole.ResourceWithComment)
+	if !roleTypeOK {
+		erra := erratt.New(fmt.Sprintf("unsupported org role type: %s", orgRole.Type)).With("orgRole-name", orgRole.GenerateK8sResourceName())
+		evHandler.Warn(erra)
+		orgRoleWithComment.AddComment(erra.Error())
+	}
 
 	managedOrgRole.Spec.ForProvider.OrgReference = v1alpha1.OrgReference{
 		Org: &orgRole.Relationships.Org.Data.GUID,
@@ -50,7 +60,7 @@ func convertOrgRoleResource(ctx context.Context, cfClient *client.Client, orgRol
 
 	if resolveReferences {
 		if err := org.ResolveReference(ctx, cfClient, &managedOrgRole.Spec.ForProvider.OrgReference); err != nil {
-			evHandler.Warn(erratt.Errorf("cannot resolve org reference: %w", err).With("orgRole-name", orgRole.GetName(), "org-guid", orgRole.Relationships.Org.Data.GUID))
+			evHandler.Warn(erratt.Errorf("cannot resolve org reference: %w", err).With("orgRole-name", orgRole.GenerateK8sResourceName(), "org-guid", orgRole.Relationships.Org.Data.GUID))
 		}
 	}
 	return orgRoleWithComment
