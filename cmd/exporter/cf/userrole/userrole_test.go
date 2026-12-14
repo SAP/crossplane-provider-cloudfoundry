@@ -170,3 +170,26 @@ func TestRoleK8sResourceNamesAreUnique(t *testing.T) {
 	require.Equal(t, "jane.doe-at-example.com.space-developer.x22222222-3333-4444-5555-666666666666", first.GenerateK8sResourceName())
 	require.Equal(t, "jane.doe-at-example.com.space-developer.x33333333-4444-5555-6666-777777777777", second.GenerateK8sResourceName())
 }
+
+func TestRoleK8sResourceNamesKeepGUIDForLongNames(t *testing.T) {
+	// A 253-character username fills the whole name length on its own.
+	username := strings.Repeat(strings.Repeat("a", 62)+".", 4) + "b"
+	require.Len(t, username, 253)
+
+	newRole := func(guid string) *Role {
+		return &Role{
+			Role:                &resource.Role{Type: "space_developer", Resource: resource.Resource{GUID: guid}},
+			User:                &resource.User{Username: ptr.To(username)},
+			ResourceWithComment: yaml.NewResourceWithComment(nil),
+		}
+	}
+	first := newRole("22222222-3333-4444-5555-666666666666").GenerateK8sResourceName()
+	second := newRole("33333333-4444-5555-6666-777777777777").GenerateK8sResourceName()
+
+	require.NotEqual(t, first, second)
+	require.LessOrEqual(t, len(first), 253)
+	require.LessOrEqual(t, len(second), 253)
+	require.True(t, strings.HasSuffix(first, ".x22222222-3333-4444-5555-666666666666"), first)
+	require.True(t, strings.HasSuffix(second, ".x33333333-4444-5555-6666-777777777777"), second)
+	require.True(t, strings.HasPrefix(first, strings.Repeat("a", 62)+"."), first)
+}
