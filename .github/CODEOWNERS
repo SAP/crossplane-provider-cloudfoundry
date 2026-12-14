@@ -1,0 +1,9 @@
+/.github/CODEOWNERS    @SAP/crossplane-provider-cloudfoundry-admin
+/.github/workflows/    @SAP/crossplane-provider-cloudfoundry-admin
+/.github/actions/      @SAP/crossplane-provider-cloudfoundry-admin
+/.gitmodules           @SAP/crossplane-provider-cloudfoundry-admin
+/build                 @SAP/crossplane-provider-cloudfoundry-admin
+/Makefile              @SAP/crossplane-provider-cloudfoundry-admin
+/.goreleaser.yaml      @SAP/crossplane-provider-cloudfoundry-admin
+/cluster/images/       @SAP/crossplane-provider-cloudfoundry-admin
+/test/e2e/             @SAP/crossplane-provider-cloudfoundry-admin
