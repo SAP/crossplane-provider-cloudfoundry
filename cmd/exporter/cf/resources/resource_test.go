@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -139,4 +140,27 @@ func TestGenerateK8sResourceName(t *testing.T) {
 			r.Equal(tt.wantName, gotName, "resource name mismatch")
 		})
 	}
+}
+
+func TestGenerateK8sResourceNameKeepsGUIDForLongNames(t *testing.T) {
+	t.Parallel()
+	r := require.New(t)
+
+	// The display name alone has the maximum length of a resource name.
+	label := strings.Repeat("a", 62)
+	displayName := strings.Repeat(label+".", 4) + "b"
+	r.Len(displayName, 253)
+
+	first, err := GenerateK8sResourceName("12345678-1234-1234-1234-123456789abc", displayName)
+	r.NoError(err)
+	second, err := GenerateK8sResourceName("87654321-4321-4321-4321-cba987654321", displayName)
+	r.NoError(err)
+
+	r.NotEqual(first, second)
+	// The prefix is shortened to 253-37-1 = 215 chars, leaving room for the
+	// separator and the full "x<guid>" suffix.
+	wantPrefix := strings.Repeat(label+".", 3) + label[:26]
+	r.Equal(wantPrefix+".x12345678-1234-1234-1234-123456789abc", first)
+	r.Equal(wantPrefix+".x87654321-4321-4321-4321-cba987654321", second)
+	r.LessOrEqual(len(first), 253)
 }
