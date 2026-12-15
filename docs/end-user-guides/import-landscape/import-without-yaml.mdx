@@ -20,25 +20,25 @@ In this guide, we assume an
 
 We **want to orchestrate them using the Crossplane Cloud Foundry Provider** and control plane methodology.
 
-We will achieve this by following these 3 steps
+We will achieve this by following these three steps:
 
-#### 1. Generate Yaml with Export CLI
-We will use the CLI Exporter: `xpcf` to **scan & generate the yaml definition** of Cloud Foundry resources that already exist in our running Organization.
+#### 1. Generate Yaml with the Export CLI
+We will use the CLI exporter `xpcf` to **scan and generate the Yaml definitions** of Cloud Foundry resources that already exist in our running Organization.
 
 #### 2. Review and Observe
 We will review the resources and apply them to the Cloud Foundry Crossplane Provider in observe mode.
-The provider will compare with the actual API in **read-only way and verify correctness of yaml.**
+The provider will compare them with the actual API in a **read-only way and verify the correctness of the Yaml.**
 
 #### 3. Orchestrate from code
-We can now make our yaml files the source of truth to **actively orchestrate** our cloud landscapes using the Crossplane Cloud Foundry provider.
+We can now make our Yaml files the source of truth to **actively orchestrate** our cloud landscapes using the Crossplane Cloud Foundry provider.
 
 
 ## Before you start
 
 - Install the [Cloud Foundry CLI](https://docs.cloudfoundry.org/cf-cli/install-go-cli.html)
-- ControlPlane running the Cloud Foundry Crossplane Provider and [authenticate](../configure-provider-cf.mdx) your Organization
+- A control plane running the Cloud Foundry Crossplane Provider, [authenticated](../configure-provider-cf.mdx) against your Organization
 
-:::warning ensure Access
+:::warning Ensure access
 
 Make sure the Cloud Foundry provider's ProviderConfig uses a technical user that has admin access in the Organization of interest.
 
@@ -65,7 +65,7 @@ Pin a released version by appending a tag, e.g. `#xpcf` → `/v0.3.4#xpcf`.
 
 ![import](/img/import-cli-cf-yaml.png)
 
-#### Login to Cloud Foundry
+#### Log in to Cloud Foundry
 
 Persist your Cloud Foundry credentials once with the `login` subcommand. You will be prompted for the API endpoint, username, and password:
 
@@ -161,7 +161,7 @@ Missing a resource? Check out our [contribution guides](../../contribution-notes
 | <Link id="cli-export-organization" to="/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview#organization">Organization</Link> | <CliExportBadge /> | <CodeBlock language="bash" className="cli-export-selector">{"--kind organization --org '<org-name>'"}</CodeBlock> | Root of the landscape. Export this first. |
 | <Link id="cli-export-space" to="/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview#space">Space</Link> | <CliExportBadge /> | <CodeBlock language="bash" className="cli-export-selector">{"--kind space --org '<org-name>' --space '<space-name>'"}</CodeBlock> | **Prerequisites:**<ul><li>[Organization](#cli-export-organization)</li></ul>Linked to its org via `orgRef`. |
 | <Link id="cli-export-app" to="/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview#app">App</Link> | <CliExportBadge /> | <CodeBlock language="bash" className="cli-export-selector">{"--kind app --org '<org-name>' --space '<space-name>'"}</CodeBlock> | **Prerequisites:**<ul><li>[Space](#cli-export-space)</li></ul>The exporter does not return buildpacks, stack, routes, or env vars; restore them before enabling management. |
-| <Link id="cli-export-serviceinstance" to="/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview#serviceinstance">ServiceInstance</Link> | <CliExportBadge /> | <CodeBlock language="bash" className="cli-export-selector">{"--kind serviceinstance --org '<org-name>' --space '<space-name>'"}</CodeBlock> | **Prerequisites:**<ul><li>[Space](#cli-export-space)</li></ul>The CLI does not return original `spec.forProvider.parameters`; restore them before enabling management. |
+| <Link id="cli-export-serviceinstance" to="/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview#serviceinstance">ServiceInstance</Link> | <CliExportBadge /> | <CodeBlock language="bash" className="cli-export-selector">{"--kind serviceinstance --org '<org-name>' --space '<space-name>'"}</CodeBlock> | **Prerequisites:**<ul><li>[Space](#cli-export-space)</li></ul>The CLI does not return the original `spec.forProvider.parameters`; restore them before enabling management. |
 | <Link id="cli-export-orgrole" to="/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview#orgrole">OrgRole</Link> | <CliExportBadge /> | <CodeBlock language="bash" className="cli-export-selector">{"--kind orgrole --org '<org-name>'"}</CodeBlock> | **Prerequisites:**<ul><li>[Organization](#cli-export-organization)</li></ul> |
 | <Link id="cli-export-spacerole" to="/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview#spacerole">SpaceRole</Link> | <CliExportBadge /> | <CodeBlock language="bash" className="cli-export-selector">{"--kind spacerole --org '<org-name>' --space '<space-name>'"}</CodeBlock> | **Prerequisites:**<ul><li>[Space](#cli-export-space)</li></ul> |
 | <Link id="cli-export-domain" to="/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview#domain">Domain</Link> | <a href="https://github.com/SAP/crossplane-provider-cloudfoundry/issues/392" target="_blank"><span className="badge badge--secondary">Planned #392</span></a> | — | — |
@@ -256,7 +256,7 @@ spec:
       name: demo-space
 ```
 
-The CLI does not return original `spec.forProvider.parameters`; restore them before enabling management.
+The CLI does not return the original `spec.forProvider.parameters`; restore them before enabling management.
 
 </TabItem>
 <TabItem value="orgrole" label="OrgRole">
@@ -301,9 +301,9 @@ spec:
 </TabItem>
 </Tabs>
 
-### Review YAMLs
+### Review Yamls
 
-Open the output yaml and check before applying.
+Open the generated Yaml and review it before applying.
 
 <Checklist
   items={[
@@ -379,12 +379,12 @@ After the control plane reconciles, verify the resource conditions and Cloud Fou
 
 ## Related topics
 
-- **Manage with GitOps**. This guide applies yamls directly to control plane to keep this guide focused. We strongly recommend GitOps approach instead using Kustomize overlays to supply environment-specific external names.
-- Learn more about resource specific [External-name](/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview) and where to look them up.
+- **Manage with GitOps**. To stay focused, this guide applies Yaml manifests directly to the control plane. Instead, we strongly recommend a GitOps approach that uses Kustomize overlays to supply environment-specific external names.
+- Learn more about resource-specific [external names](/docs/crossplane-provider-cloudfoundry/docs/end-user-guides/import-landscape/overview) and where to look them up.
 
 ## Troubleshooting
 
-Rerun the export with `--verbose` for diagnostic output.
+Re-run the export with `--verbose` for diagnostic output.
 
 | Symptom | Check |
 |---|---|
