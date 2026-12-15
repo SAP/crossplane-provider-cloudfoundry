@@ -2,6 +2,7 @@ package spacequota
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 
 	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/SAP/xp-clifford/cli/export"
 	"github.com/SAP/xp-clifford/erratt"
-	"github.com/SAP/xp-clifford/mkcontainer"
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
@@ -35,9 +35,9 @@ func convertSpaceQuota(sq *res) *v1alpha1.SpaceQuota {
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: sq.GetName(),
+			Name: sq.GenerateK8sResourceName(),
 			Annotations: map[string]string{
-				"crossplane.io/external-name": sq.GetGUID(),
+				"crossplane.io/external-name": sq.GetExternalName(),
 			},
 		},
 		Spec: v1alpha1.SpaceQuotaSpec{
@@ -80,10 +80,11 @@ func convertSpaceQuota(sq *res) *v1alpha1.SpaceQuota {
 }
 
 // resolveSpaceReferences replaces the space GUIDs of a SpaceQuota with
-// references to the Space CRs found in the spaces container. The
-// references are only set if every space GUID can be resolved, because
-// Crossplane overwrites the spaces field when spacesRefs is set.
-func resolveSpaceReferences(spaces mkcontainer.Container, params *v1alpha1.SpaceQuotaParameters) error {
+// references to the exported Space resources. nameByID returns the name of
+// the Space resource with the given GUID. The references are only set if
+// every space GUID can be resolved, because Crossplane overwrites the
+// spaces field when spacesRefs is set.
+func resolveSpaceReferences(params *v1alpha1.SpaceQuotaParameters, nameByID func(id string) (string, error)) error {
 	if len(params.Spaces) == 0 {
 		return nil
 	}
@@ -93,14 +94,12 @@ func resolveSpaceReferences(spaces mkcontainer.Container, params *v1alpha1.Space
 		if guid == nil {
 			continue
 		}
-		sp := spaces.GetByGUID(*guid)
-		if sp == nil {
+		name, err := nameByID(*guid)
+		if err != nil {
 			unresolved = append(unresolved, *guid)
 			continue
 		}
-		refs = append(refs, xpv2.Reference{
-			Name: sp.(mkcontainer.ItemWithName).GetName(),
-		})
+		refs = append(refs, xpv2.Reference{Name: name})
 	}
 	if len(unresolved) > 0 {
 		return erratt.New("space reference not found", "GUIDs", unresolved)
@@ -127,6 +126,7 @@ func resolveOrgReference(ctx context.Context, cfClient *client.Client, params *v
 // convertSpaceQuotaResource converts a CF space quota to a Crossplane SpaceQuota resource.
 // When resolveReferences is set, org and space GUIDs are replaced with references to the CR names.
 func convertSpaceQuotaResource(ctx context.Context, cfClient *client.Client, sq *res, evHandler export.EventHandler, resolveReferences bool) *yaml.ResourceWithComment {
+	slog.Debug("converting space quota", "name", sq.Name)
 	managedSpaceQuota := convertSpaceQuota(sq)
 	spaceQuotaWithComment := yaml.NewResourceWithComment(managedSpaceQuota)
 	spaceQuotaWithComment.CloneComment(sq.ResourceWithComment)
@@ -135,11 +135,10 @@ func convertSpaceQuotaResource(ctx context.Context, cfClient *client.Client, sq 
 		if err := resolveOrgReference(ctx, cfClient, forProvider); err != nil {
 			evHandler.Warn(erratt.Errorf("cannot resolve org reference: %w", err).With("spacequota-name", managedSpaceQuota.GetName()))
 		}
-		spaces, err := space.Get(ctx, cfClient)
-		if err == nil {
-			err = resolveSpaceReferences(spaces, forProvider)
+		nameByID := func(id string) (string, error) {
+			return space.GetK8sResourceNameByID(ctx, cfClient, id)
 		}
-		if err != nil {
+		if err := resolveSpaceReferences(forProvider, nameByID); err != nil {
 			evHandler.Warn(erratt.Errorf("cannot resolve space references: %w", err).With("spacequota-name", managedSpaceQuota.GetName()))
 		}
 	}

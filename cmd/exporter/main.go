@@ -41,6 +41,8 @@ var (
 	resolveRefencesParam = configparam.Bool("resolve-references", "Resolve inter-resource references").
 				WithShortName("r").
 				WithEnvVarName("RESOLVE_REFERENCES")
+	allParam = configparam.Bool("all", "Export all supported resource kinds and matching resources.").
+			WithFlagName("all")
 )
 
 type cliConfig struct {
@@ -64,6 +66,7 @@ func main() {
 		passwordParam,
 		useCfLoginMethod,
 		resolveRefencesParam,
+		allParam,
 	)
 	export.AddConfigParams(resources.ConfigParams()...)
 	export.AddResourceKinds(resources.KindNames()...)
