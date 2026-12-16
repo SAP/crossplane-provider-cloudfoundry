@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/SAP/xp-clifford/parsan"
+	"k8s.io/utils/ptr"
 )
 
 const UndefinedName = "UNDEFINED-NAME"
@@ -80,4 +81,14 @@ func sanitize(s string) (string, bool) {
 		return "", false
 	}
 	return names[0], true
+}
+
+// IntToFloat converts an optional CF quota limit to the float
+// representation used by the quota CRDs. A nil value means unlimited and
+// is kept as nil.
+func IntToFloat(v *int) *float64 {
+	if v == nil {
+		return nil
+	}
+	return ptr.To(float64(*v))
 }

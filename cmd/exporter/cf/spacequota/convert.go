@@ -7,6 +7,7 @@ import (
 
 	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 
 	"github.com/SAP/xp-clifford/cli/export"
@@ -17,15 +18,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 )
-
-// intToFloat converts an optional CF quota limit to the float representation
-// used by the SpaceQuota CRD. A nil value means unlimited and is kept as nil.
-func intToFloat(v *int) *float64 {
-	if v == nil {
-		return nil
-	}
-	return ptr.To(float64(*v))
-}
 
 // convertSpaceQuota converts a CF space quota to a Crossplane SpaceQuota without resolving references.
 func convertSpaceQuota(sq *res) *v1alpha1.SpaceQuota {
@@ -49,15 +41,15 @@ func convertSpaceQuota(sq *res) *v1alpha1.SpaceQuota {
 			ForProvider: v1alpha1.SpaceQuotaParameters{
 				Name:                  ptr.To(sq.Name),
 				AllowPaidServicePlans: ptr.To(sq.Services.PaidServicesAllowed),
-				InstanceMemory:        intToFloat(sq.Apps.PerProcessMemoryInMB),
-				TotalAppInstances:     intToFloat(sq.Apps.TotalInstances),
-				TotalAppLogRateLimit:  intToFloat(sq.Apps.LogRateLimitInBytesPerSecond),
-				TotalAppTasks:         intToFloat(sq.Apps.PerAppTasks),
-				TotalMemory:           intToFloat(sq.Apps.TotalMemoryInMB),
-				TotalRoutePorts:       intToFloat(sq.Routes.TotalReservedPorts),
-				TotalRoutes:           intToFloat(sq.Routes.TotalRoutes),
-				TotalServiceKeys:      intToFloat(sq.Services.TotalServiceKeys),
-				TotalServices:         intToFloat(sq.Services.TotalServiceInstances),
+				InstanceMemory:        resources.IntToFloat(sq.Apps.PerProcessMemoryInMB),
+				TotalAppInstances:     resources.IntToFloat(sq.Apps.TotalInstances),
+				TotalAppLogRateLimit:  resources.IntToFloat(sq.Apps.LogRateLimitInBytesPerSecond),
+				TotalAppTasks:         resources.IntToFloat(sq.Apps.PerAppTasks),
+				TotalMemory:           resources.IntToFloat(sq.Apps.TotalMemoryInMB),
+				TotalRoutePorts:       resources.IntToFloat(sq.Routes.TotalReservedPorts),
+				TotalRoutes:           resources.IntToFloat(sq.Routes.TotalRoutes),
+				TotalServiceKeys:      resources.IntToFloat(sq.Services.TotalServiceKeys),
+				TotalServices:         resources.IntToFloat(sq.Services.TotalServiceInstances),
 			},
 		},
 	}

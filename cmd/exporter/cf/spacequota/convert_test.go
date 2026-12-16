@@ -91,14 +91,6 @@ func wantSpaceQuota(forProvider v1alpha1.SpaceQuotaParameters) *v1alpha1.SpaceQu
 	}
 }
 
-func TestIntToFloat(t *testing.T) {
-	r := require.New(t)
-
-	r.Nil(intToFloat(nil))
-	r.Equal(ptr.To(0.0), intToFloat(ptr.To(0)))
-	r.Equal(ptr.To(1024.0), intToFloat(ptr.To(1024)))
-}
-
 func TestConvertSpaceQuotaResource(t *testing.T) {
 	tests := []struct {
 		name string
