@@ -13,6 +13,7 @@ import (
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/orgrole"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/route"
+	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/servicecredentialbinding"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/serviceinstance"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/spacequota"
@@ -27,6 +28,7 @@ func TestKindNamesAreSortedAndIncludeEverySupportedKind(t *testing.T) {
 		"orgquota",
 		"orgrole",
 		"route",
+		"servicecredentialbinding",
 		"serviceinstance",
 		"space",
 		"spacequota",
@@ -52,6 +54,7 @@ func TestConfigParamsIncludesEveryKindSelector(t *testing.T) {
 		"organization",
 		"orgquota",
 		"route",
+		"servicecredentialbinding",
 		"serviceinstance",
 		"space",
 		"spacequota",

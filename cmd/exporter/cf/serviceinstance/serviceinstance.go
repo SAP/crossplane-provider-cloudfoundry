@@ -134,3 +134,19 @@ func Get(ctx context.Context, cfClient *client.Client, options resources.Options
 	instanceCache = cache
 	return instanceCache, nil
 }
+
+// GetK8sResourceNameByID returns the name of the exported ServiceInstance
+// resource with the given GUID. The service instances must already be
+// selected, which is the case for every kind that refers to service
+// instances.
+func GetK8sResourceNameByID(ctx context.Context, cfClient *client.Client, id string) (string, error) {
+	serviceInstances, err := Get(ctx, cfClient, resources.Options{})
+	if err != nil {
+		return "", erratt.Errorf("cannot get service instances: %w", err)
+	}
+	serviceInstance := serviceInstances.Get(id)
+	if serviceInstance == nil {
+		return "", erratt.New("service instance reference not found", "GUID", id)
+	}
+	return serviceInstance.GenerateK8sResourceName(), nil
+}
