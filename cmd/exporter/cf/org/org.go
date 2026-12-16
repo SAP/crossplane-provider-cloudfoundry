@@ -4,17 +4,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"time"
 
 	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/guidname"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 
 	"github.com/SAP/xp-clifford/cli/configparam"
 	"github.com/SAP/xp-clifford/cli/export"
 	"github.com/SAP/xp-clifford/erratt"
-	"github.com/SAP/xp-clifford/mkcontainer"
 	"github.com/SAP/xp-clifford/parsan"
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
@@ -22,14 +19,32 @@ import (
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 )
 
+const KindName = "organization"
+
 var (
-	c     mkcontainer.Container
-	param = configparam.StringSlice("organization", "Filter for Cloud Foundry organizations").
-		WithFlagName("org")
+	orgCache resources.ResourceCache[*res]
+	param    = configparam.StringSlice(KindName, "Cloud Foundry organization GUID or regex expression for name.").
+			WithFlagName("org")
 )
 
 func init() {
 	resources.RegisterKind(org{})
+}
+
+// Reset clears the memoized org cache. Intended for tests.
+func Reset() {
+	orgCache = nil
+}
+
+// IsSelectorSet reports whether the org selector is configured, so that
+// the orgs can be selected without prompting.
+func IsSelectorSet() bool {
+	return param.IsSet()
+}
+
+// Param returns the org selector. Intended for tests.
+func Param() *configparam.StringSliceParam {
+	return param
 }
 
 type res struct {
@@ -37,16 +52,21 @@ type res struct {
 	*yaml.ResourceWithComment
 }
 
-var (
-	_ mkcontainer.ItemWithGUID = &res{}
-	_ mkcontainer.ItemWithName = &res{}
-)
+var _ resources.CfResource = &res{}
 
-func (r *res) GetGUID() string {
+func (r *res) GetID() string {
 	return r.GUID
 }
 
-func (r *res) GetName() string {
+func (r *res) GetDisplayName() string {
+	return r.Name
+}
+
+func (r *res) GetExternalName() string {
+	return r.GUID
+}
+
+func (r *res) GenerateK8sResourceName() string {
 	names := parsan.ParseAndSanitize(r.Name, parsan.RFC1035LowerSubdomain)
 	if len(names) == 0 {
 		r.AddComment(fmt.Sprintf("error sanitizing name: %s", r.Name))
@@ -67,117 +87,77 @@ func (o org) KindName() string {
 	return param.GetName()
 }
 
-func (o org) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, resolveReferences bool) error {
+func (o org) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, _ resources.Options) error {
 	orgs, err := Get(ctx, cfClient)
 	if err != nil {
 		return err
 	}
-	if orgs.IsEmpty() {
+	if orgs.Len() == 0 {
 		evHandler.Warn(erratt.New("no orgs found", "orgs", param.Value()))
-	} else {
-		for _, org := range orgs.AllByGUIDs() {
-			evHandler.Resource(convertOrgResource(org.(*res)))
-		}
+		return nil
+	}
+	for _, org := range orgs.All() {
+		evHandler.Resource(convertOrgResource(org))
 	}
 	return nil
 }
 
-func Get(ctx context.Context, cfClient *client.Client) (mkcontainer.Container, error) {
-	if c != nil {
-		return c, nil
-	}
-	param.WithPossibleValuesFn(getAllNamesFn(ctx, cfClient))
-
-	selectedOrgs, err := param.ValueOrAsk(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	orgNames := make([]string, len(selectedOrgs))
-	for i, orgName := range selectedOrgs {
-		name, err := guidname.ParseName(orgName)
-		if err != nil {
-			return nil, err
-		}
-		orgNames[i] = name.Name
+// Get returns the organizations selected by the user. Organizations are
+// the export entrypoint: they are always selected, even when exporting
+// with --all. Results are cached for subsequent calls.
+func Get(ctx context.Context, cfClient *client.Client) (resources.ResourceCache[*res], error) {
+	if orgCache != nil {
+		return orgCache, nil
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	orgs, err := getAll(ctx, cfClient, orgNames)
+	orgs, err := cfClient.Organizations.ListAll(ctx, client.NewOrganizationListOptions())
 	if err != nil {
+		return nil, erratt.Errorf("cannot get orgs: %w", err)
+	}
+
+	cache := resources.NewResourceCache[*res]()
+	for _, o := range orgs {
+		cache.Set(&res{
+			Organization:        o,
+			ResourceWithComment: yaml.NewResourceWithComment(nil),
+		})
+	}
+
+	if err := resources.SelectCache(ctx, cache, param, resources.Options{}); err != nil {
 		return nil, err
 	}
-	c = mkcontainer.New()
-	c.Store(orgs...)
-	slog.Debug("orgs collected", "orgs", c.GetNames())
-	return c, nil
+	slog.Debug("orgs selected", "orgs", cache.AllIDs())
+	orgCache = cache
+	return orgCache, nil
+}
+
+// GetK8sResourceNameByID returns the name of the exported Organization
+// resource with the given GUID.
+func GetK8sResourceNameByID(ctx context.Context, cfClient *client.Client, id string) (string, error) {
+	orgs, err := Get(ctx, cfClient)
+	if err != nil {
+		return "", erratt.Errorf("cannot get orgs: %w", err)
+	}
+	org := orgs.Get(id)
+	if org == nil {
+		return "", erratt.New("org reference not found", "GUID", id)
+	}
+	return org.GenerateK8sResourceName(), nil
 }
 
 func ResolveReference(ctx context.Context, cfClient *client.Client, orgRef *v1alpha1.OrgReference) error {
 	if orgRef.Org == nil {
 		panic("orgRef.Org not set")
 	}
-	orgs, err := Get(ctx, cfClient)
+	name, err := GetK8sResourceNameByID(ctx, cfClient, *orgRef.Org)
 	if err != nil {
-		return erratt.Errorf("cannot get orgs: %w", err)
-	}
-	org := orgs.GetByGUID(*orgRef.Org)
-	if org == nil {
-		return erratt.New("space reference not found", "GUID", *orgRef.Org)
+		return err
 	}
 	orgRef.OrgRef = &xpv2.Reference{
-		Name: org.(mkcontainer.ItemWithName).GetName(),
+		Name: name,
 	}
 	orgRef.Org = nil
 	return nil
-}
-
-func getAllNamesFn(ctx context.Context, cfClient *client.Client) func() ([]string, error) {
-	return func() ([]string, error) {
-		resources, err := getAll(ctx, cfClient, []string{})
-		if err != nil {
-			return nil, err
-		}
-		names := make([]string, len(resources))
-		for i, res := range resources {
-			names[i] = guidname.NewName(res).String()
-		}
-		return names, nil
-	}
-}
-
-func getAll(ctx context.Context, cfClient *client.Client, orgNames []string) ([]mkcontainer.Item, error) {
-	var nameRxs []*regexp.Regexp
-
-	if len(orgNames) > 0 {
-		for _, orgName := range orgNames {
-			rx, err := regexp.Compile(orgName)
-			if err != nil {
-				return nil, erratt.Errorf("cannot compile name to regexp: %w", err).With("orgName", orgName)
-			}
-			nameRxs = append(nameRxs, rx)
-		}
-	} else {
-		nameRxs = []*regexp.Regexp{
-			regexp.MustCompile(`.*`),
-		}
-	}
-	orgs, err := cfClient.Organizations.ListAll(ctx, client.NewOrganizationListOptions())
-	if err != nil {
-		return nil, err
-	}
-
-	var results []mkcontainer.Item
-	for _, org := range orgs {
-		for _, nameRx := range nameRxs {
-			if nameRx.MatchString(org.Name) {
-				results = append(results, &res{
-					ResourceWithComment: yaml.NewResourceWithComment(nil),
-					Organization:        org,
-				})
-			}
-		}
-	}
-	return results, nil
 }

@@ -32,16 +32,16 @@ func (om orgRole) KindName() string {
 	return "orgrole"
 }
 
-func (om orgRole) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, resolveReferences bool) error {
-	orgRoles, _, err := userrole.GetOrgRoles(ctx, cfClient)
+func (om orgRole) Export(ctx context.Context, cfClient *client.Client, evHandler export.EventHandler, options resources.Options) error {
+	orgRoles, err := userrole.GetOrgRoles(ctx, cfClient)
 	if err != nil {
 		return err
 	}
-	if orgRoles.IsEmpty() {
+	if orgRoles.Len() == 0 {
 		evHandler.Warn(erratt.New("no orgrole found"))
 	} else {
-		for _, orgRole := range orgRoles.AllByGUIDs() {
-			evHandler.Resource(convertOrgRoleResource(ctx, cfClient, orgRole, evHandler, resolveReferences))
+		for _, orgRole := range orgRoles.All() {
+			evHandler.Resource(convertOrgRoleResource(ctx, cfClient, orgRole, evHandler, options.ResolveReferences))
 		}
 	}
 	return nil

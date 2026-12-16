@@ -2,6 +2,7 @@ package spacerole
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
@@ -25,11 +26,19 @@ func convertSpaceRoleResource(ctx context.Context, cfClient *client.Client, spRo
 
 	if resolveReferences {
 		if err := space.ResolveReference(ctx, cfClient, &spaceReference); err != nil {
-			evHandler.Warn(erratt.Errorf("cannot resolve space reference: %w", err).With("spaceRole-name", spRole.GetName(), "space-guid", spRole.Relationships.Space.Data.GUID))
+			evHandler.Warn(erratt.Errorf("cannot resolve space reference: %w", err).With("spaceRole-name", spRole.GenerateK8sResourceName(), "space-guid", spRole.Relationships.Space.Data.GUID))
 		}
 	}
 
 	sRole.CloneComment(spRole.ResourceWithComment)
+
+	roleType, ok := userrole.SpaceRoleType(spRole.Type)
+	if !ok {
+		roleType = spRole.Type
+		erra := erratt.New(fmt.Sprintf("unsupported space role type: %s", spRole.Type)).With("spaceRole-name", spRole.GenerateK8sResourceName())
+		evHandler.Warn(erra)
+		sRole.AddComment(erra.Error())
+	}
 
 	sRole.SetResource(&v1alpha1.SpaceRole{
 		TypeMeta: metav1.TypeMeta{
@@ -37,9 +46,9 @@ func convertSpaceRoleResource(ctx context.Context, cfClient *client.Client, spRo
 			APIVersion: v1alpha1.CRDGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: spRole.GetName(),
+			Name: spRole.GenerateK8sResourceName(),
 			Annotations: map[string]string{
-				"crossplane.io/external-name": spRole.GetGUID(),
+				"crossplane.io/external-name": spRole.GetExternalName(),
 			},
 		},
 		Spec: v1alpha1.SpaceRoleSpec{
@@ -50,7 +59,7 @@ func convertSpaceRoleResource(ctx context.Context, cfClient *client.Client, spRo
 			},
 			ForProvider: v1alpha1.SpaceRoleParameters{
 				SpaceReference: spaceReference,
-				Type:           spRole.Type,
+				Type:           roleType,
 				Origin:         spRole.Origin,
 				Username:       ptr.Deref(spRole.Username, ""),
 			},
