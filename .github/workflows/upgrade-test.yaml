@@ -18,7 +18,8 @@ on:
 jobs:
   upgrade-test:
     runs-on: ubuntu-latest
-    environment: pr-e2e-no-approval
+    # main runs unattended, any other ref needs approval (ensured by pr-e2e-no-approval only allowing main)
+    environment: ${{ github.ref_name == 'main' && 'pr-e2e-no-approval' || 'pr-e2e-approval' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
