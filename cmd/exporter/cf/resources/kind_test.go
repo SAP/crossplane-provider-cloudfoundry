@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/app"
+	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/domain"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/orgrole"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
@@ -18,6 +19,7 @@ import (
 func TestKindNamesAreSortedAndIncludeEverySupportedKind(t *testing.T) {
 	require.Equal(t, []string{
 		"app",
+		"domain",
 		"organization",
 		"orgrole",
 		"serviceinstance",
@@ -40,6 +42,7 @@ func TestConfigParamsIncludesEveryKindSelector(t *testing.T) {
 	// the roles of the selected orgs and spaces.
 	require.Equal(t, []string{
 		"app",
+		"domain",
 		"organization",
 		"serviceinstance",
 		"space",
