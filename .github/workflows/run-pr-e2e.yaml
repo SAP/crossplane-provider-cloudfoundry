@@ -32,7 +32,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@778d188663309267963d664d70621993e3deb32a # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
 
   # Every PR must be manually approved via the pr-e2e-approval environment before e2e runs
   # against secrets. There is no automatic bypass for any author group.
@@ -63,8 +63,13 @@ jobs:
       ${{ !cancelled() && (needs.approve.result == 'success' ||
           (needs.detect-only-doc-changes.result == 'success' &&
            needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true')) }}
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@778d188663309267963d664d70621993e3deb32a # main
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
     with:
       checkout-sha: ${{ needs.approve.outputs.approved-sha }}
       skip: ${{ needs.detect-only-doc-changes.result == 'success' && needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true' }}
       concurrency-group: e2e-cf-ci-e2e
+    # Environment secrets reach a reusable workflow only if the caller passes them;
+    # unpassed ones resolve to empty. Values come from the called job's environment.
+    secrets:
+      CF_CREDENTIALS: ${{ secrets.CF_CREDENTIALS }}
+      CF_ENVIRONMENT: ${{ secrets.CF_ENVIRONMENT }}
