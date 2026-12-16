@@ -15,30 +15,34 @@ on:
           description: 'specify the release version in the semver format v[major].[minor].[patch] e.g. v0.0.0'
           required: true
 
-# Releases need permissions to read and write the repository contents.
-# GitHub considers creating releases and uploading assets as writing contents.
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
     run-pre-checks:
-      uses: SAP/crossplane-shared-workflows/.github/workflows/check-all-pre-checks.lib.yaml@main
+      uses: SAP/crossplane-shared-workflows/.github/workflows/check-all-pre-checks.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
       permissions:
         contents: read
 
     run-e2e-test:
-      uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@main
+      uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
+      with:
+        checkout-sha: ${{ github.sha }}
+      # Environment secrets reach a reusable workflow only if the caller passes them.
+      secrets:
+        CF_CREDENTIALS: ${{ secrets.CF_CREDENTIALS }}
+        CF_ENVIRONMENT: ${{ secrets.CF_ENVIRONMENT }}
       needs:
       - run-pre-checks
-      secrets: inherit
 
     build-and-publish:
       needs:
       - run-pre-checks
       - run-e2e-test
-      uses: SAP/crossplane-shared-workflows/.github/workflows/release-build-publish.lib.yaml@main
+      permissions:
+        contents: write
+        packages: write
+      uses: SAP/crossplane-shared-workflows/.github/workflows/release-build-publish.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
       with:
         version: ${{ github.event.inputs.nextVersion }}
         release_type: release
-      secrets: inherit

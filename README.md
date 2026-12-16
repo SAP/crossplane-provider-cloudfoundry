@@ -90,8 +90,9 @@ The provider includes tooling to get you up and running locally quickly.
 **Prerequisites:** [kind](https://kind.sigs.k8s.io) and [Docker](https://www.docker.com/get-started/) must be installed.
 
 ```bash
-# 1. Clone the repo
-git clone https://github.com/SAP/crossplane-provider-cloudfoundry
+# 1. Fork the repository on GitHub, then clone your fork (replace YOUR-GITHUB-LOGIN)
+git clone https://github.com/YOUR-GITHUB-LOGIN/crossplane-provider-cloudfoundry.git
+cd crossplane-provider-cloudfoundry
 
 # 2. Initialize the build submodule
 make submodules
@@ -132,7 +133,7 @@ kind delete cluster <cluster-name>
 
 ### Upgrade Tests
 
-See the [Upgrade Tests README](./docs/upgrade-testing.md) for details.
+See the [Upgrade Tests README](./docs/contribution-notes/upgrade-testing.md) for details.
 
 #### Required Environment Variables
 
