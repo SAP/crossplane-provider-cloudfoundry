@@ -79,14 +79,6 @@ func wantOrgQuota(forProvider v1alpha1.OrgQuotaParameters) *v1alpha1.OrgQuota {
 	}
 }
 
-func TestIntToFloat(t *testing.T) {
-	r := require.New(t)
-
-	r.Nil(intToFloat(nil))
-	r.Equal(ptr.To(0.0), intToFloat(ptr.To(0)))
-	r.Equal(ptr.To(1024.0), intToFloat(ptr.To(1024)))
-}
-
 func TestConvertOrgQuotaResource(t *testing.T) {
 	tests := []struct {
 		name string

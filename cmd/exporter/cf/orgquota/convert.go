@@ -5,21 +5,13 @@ import (
 	"slices"
 
 	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 
 	"github.com/SAP/xp-clifford/yaml"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 )
-
-// intToFloat converts an optional CF quota limit to the float representation
-// used by the OrgQuota CRD. A nil value means unlimited and is kept as nil.
-func intToFloat(v *int) *float64 {
-	if v == nil {
-		return nil
-	}
-	return ptr.To(float64(*v))
-}
 
 // convertOrgQuota converts a CF org quota to a Crossplane OrgQuota.
 // The OrgQuota CRD has no org references, so the org GUIDs are always
@@ -47,16 +39,16 @@ func convertOrgQuota(oq *res) *v1alpha1.OrgQuota {
 			ForProvider: v1alpha1.OrgQuotaParameters{
 				Name:                  ptr.To(oq.Name),
 				AllowPaidServicePlans: ptr.To(oq.Services.PaidServicesAllowed),
-				InstanceMemory:        intToFloat(oq.Apps.PerProcessMemoryInMB),
-				TotalAppInstances:     intToFloat(oq.Apps.TotalInstances),
-				TotalAppLogRateLimit:  intToFloat(oq.Apps.LogRateLimitInBytesPerSecond),
-				TotalAppTasks:         intToFloat(oq.Apps.PerAppTasks),
-				TotalMemory:           intToFloat(oq.Apps.TotalMemoryInMB),
-				TotalPrivateDomains:   intToFloat(oq.Domains.TotalDomains),
-				TotalRoutePorts:       intToFloat(oq.Routes.TotalReservedPorts),
-				TotalRoutes:           intToFloat(oq.Routes.TotalRoutes),
-				TotalServiceKeys:      intToFloat(oq.Services.TotalServiceKeys),
-				TotalServices:         intToFloat(oq.Services.TotalServiceInstances),
+				InstanceMemory:        resources.IntToFloat(oq.Apps.PerProcessMemoryInMB),
+				TotalAppInstances:     resources.IntToFloat(oq.Apps.TotalInstances),
+				TotalAppLogRateLimit:  resources.IntToFloat(oq.Apps.LogRateLimitInBytesPerSecond),
+				TotalAppTasks:         resources.IntToFloat(oq.Apps.PerAppTasks),
+				TotalMemory:           resources.IntToFloat(oq.Apps.TotalMemoryInMB),
+				TotalPrivateDomains:   resources.IntToFloat(oq.Domains.TotalDomains),
+				TotalRoutePorts:       resources.IntToFloat(oq.Routes.TotalReservedPorts),
+				TotalRoutes:           resources.IntToFloat(oq.Routes.TotalRoutes),
+				TotalServiceKeys:      resources.IntToFloat(oq.Services.TotalServiceKeys),
+				TotalServices:         resources.IntToFloat(oq.Services.TotalServiceInstances),
 			},
 		},
 	}
