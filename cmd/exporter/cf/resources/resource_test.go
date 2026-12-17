@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
 )
 
 func TestGenerateK8sResourceName(t *testing.T) {
@@ -163,4 +164,12 @@ func TestGenerateK8sResourceNameKeepsGUIDForLongNames(t *testing.T) {
 	r.Equal(wantPrefix+".x12345678-1234-1234-1234-123456789abc", first)
 	r.Equal(wantPrefix+".x87654321-4321-4321-4321-cba987654321", second)
 	r.LessOrEqual(len(first), 253)
+}
+
+func TestIntToFloat(t *testing.T) {
+	r := require.New(t)
+
+	r.Nil(IntToFloat(nil))
+	r.Equal(ptr.To(0.0), IntToFloat(ptr.To(0)))
+	r.Equal(ptr.To(1024.0), IntToFloat(ptr.To(1024)))
 }
