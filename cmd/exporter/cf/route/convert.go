@@ -3,16 +3,17 @@ package route
 import (
 	"context"
 
-	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/domain"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/metadata"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 	"github.com/SAP/xp-clifford/cli/export"
 	"github.com/SAP/xp-clifford/erratt"
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/domain"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/metadata"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 )
 
 // convertRoute exports only user-configurable Route fields, leaving status
@@ -28,35 +29,53 @@ func convertRoute(ctx context.Context, cfClient *client.Client, r *res, evHandle
 			ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
 				ManagementPolicies: []xpv2.ManagementAction{xpv2.ManagementActionObserve},
 			},
-			ForProvider: v1alpha1.RouteParameters{Host: &r.Host, Path: &r.Path, Port: r.Port},
+			ForProvider: v1alpha1.RouteParameters{
+				Host:             &r.Host,
+				Path:             &r.Path,
+				Port:             r.Port,
+				Options:          routeOptions(r),
+				ResourceMetadata: resourceMetadata(r),
+			},
 		},
-	}
-	if r.Options != nil {
-		managed.Spec.ForProvider.Options = &v1alpha1.RouteOptions{LoadBalancing: r.Options.LoadBalancing}
-	}
-	if r.Metadata != nil {
-		managed.Spec.ForProvider.ResourceMetadata = v1alpha1.ResourceMetadata{
-			Labels:      metadata.StripDefaultTags(r.Metadata.Labels),
-			Annotations: metadata.StripDefaultTags(r.Metadata.Annotations),
-		}
 	}
 	withComment := yaml.NewResourceWithComment(managed)
 	withComment.CloneComment(r.ResourceWithComment)
+	setReferences(ctx, cfClient, r, &managed.Spec.ForProvider, evHandler, resolveReferences)
+	return withComment
+}
+
+func routeOptions(r *res) *v1alpha1.RouteOptions {
+	if r.Options == nil {
+		return nil
+	}
+	return &v1alpha1.RouteOptions{LoadBalancing: r.Options.LoadBalancing}
+}
+
+func resourceMetadata(r *res) v1alpha1.ResourceMetadata {
+	if r.Metadata == nil {
+		return v1alpha1.ResourceMetadata{}
+	}
+	return v1alpha1.ResourceMetadata{
+		Labels:      metadata.StripDefaultTags(r.Metadata.Labels),
+		Annotations: metadata.StripDefaultTags(r.Metadata.Annotations),
+	}
+}
+
+func setReferences(ctx context.Context, cfClient *client.Client, r *res, params *v1alpha1.RouteParameters, evHandler export.EventHandler, resolveReferences bool) {
 	if rel := r.Relationships.Domain.Data; rel != nil && rel.GUID != "" {
-		managed.Spec.ForProvider.Domain = &rel.GUID
+		params.Domain = &rel.GUID
 		if resolveReferences {
-			if err := domain.ResolveReference(ctx, cfClient, &managed.Spec.ForProvider.DomainReference); err != nil {
+			if err := domain.ResolveReference(ctx, cfClient, &params.DomainReference); err != nil {
 				evHandler.Warn(erratt.Errorf("cannot resolve domain reference: %w", err).With("route-url", r.URL, "domain-guid", rel.GUID))
 			}
 		}
 	}
 	if rel := r.Relationships.Space.Data; rel != nil && rel.GUID != "" {
-		managed.Spec.ForProvider.Space = &rel.GUID
+		params.Space = &rel.GUID
 		if resolveReferences {
-			if err := space.ResolveReference(ctx, cfClient, &managed.Spec.ForProvider.SpaceReference); err != nil {
+			if err := space.ResolveReference(ctx, cfClient, &params.SpaceReference); err != nil {
 				evHandler.Warn(erratt.Errorf("cannot resolve space reference: %w", err).With("route-url", r.URL, "space-guid", rel.GUID))
 			}
 		}
 	}
-	return withComment
 }

@@ -5,11 +5,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/cftest"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/domain"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
 	cpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
@@ -17,6 +12,12 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
+
+	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/cftest"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/domain"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 )
 
 const routeGUID = "11111111-2222-3333-4444-555555555555"

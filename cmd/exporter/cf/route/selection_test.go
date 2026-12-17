@@ -3,8 +3,9 @@ package route
 import (
 	"testing"
 
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 	"github.com/stretchr/testify/require"
+
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 )
 
 func TestSelectionCachePreservesStandardSelectionSemantics(t *testing.T) {

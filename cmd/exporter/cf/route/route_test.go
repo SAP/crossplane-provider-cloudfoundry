@@ -4,14 +4,15 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/cftest"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
-	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
+
+	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/cftest"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
+	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 )
 
 func TestGetSelectsRoutes(t *testing.T) {
