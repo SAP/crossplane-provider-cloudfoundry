@@ -1,0 +1,11 @@
+# Admin review for files that control CI credentials, builds and publishing.
+# Named users, not @SAP/crossplane-provider-cloudfoundry-admin: code owners need Write, and the admin
+# team has admin-ondemand only. Keep in sync with that team's members.
+/.github/CODEOWNERS  @dwlou @SatabdiG @sdischer-sap @xdj2e9
+/.github/workflows/  @dwlou @SatabdiG @sdischer-sap @xdj2e9
+/.github/actions/    @dwlou @SatabdiG @sdischer-sap @xdj2e9
+/.gitmodules         @dwlou @SatabdiG @sdischer-sap @xdj2e9
+/build               @dwlou @SatabdiG @sdischer-sap @xdj2e9
+/Makefile            @dwlou @SatabdiG @sdischer-sap @xdj2e9
+/.goreleaser.yaml    @dwlou @SatabdiG @sdischer-sap @xdj2e9
+/cluster/images/     @dwlou @SatabdiG @sdischer-sap @xdj2e9

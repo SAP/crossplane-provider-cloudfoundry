@@ -4,8 +4,7 @@
 # every PR gates on the pr-e2e-approval environment, which requires manual approval from
 # a team member after they inspect the PR for malicious code. There is no author bypass.
 #
-# Doc-only PRs skip the e2e tests and finish without approval; a skipped job still
-# satisfies branch protection.
+# The required E2E status reports success for confirmed documentation-only changes.
 #
 # GITHUB_TOKEN defaults to read/write on pull_request_target, so permissions below
 # restrict it to read.
@@ -20,40 +19,57 @@ on:
 permissions:
   contents: read
 
-# A new push to the PR head starts a new run needing fresh approval; cancel any
-# prior (possibly already-approved) run for the same PR so stale approved code
-# cannot keep running against secrets.
+cache-mode: read
+
+# A new push requests cancellation of the older run. Any E2E tests for the new
+# head SHA require fresh approval.
 concurrency:
   group: pr-e2e-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   detect-only-doc-changes:
-    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@main
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: SAP/crossplane-shared-workflows/.github/workflows/detect-only-doc-changes.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
 
   # Every PR must be manually approved via the pr-e2e-approval environment before e2e runs
   # against secrets. There is no automatic bypass for any author group.
   approve:
+    name: Approve E2E for PR ${{ github.event.pull_request.number }} at ${{ github.event.pull_request.head.sha }}
     needs: [detect-only-doc-changes]
     # !cancelled() so that this job is not skipped if detect-only fails for any reason,
     # but (unlike always()) still lets a run cancel stop it. See run-e2e-test below.
-    if: ${{ !cancelled() && needs.detect-only-doc-changes.outputs.has-only-doc-changes != 'true' }}
-    runs-on: ubuntu-latest
+    if: ${{ !cancelled() && (needs.detect-only-doc-changes.result != 'success' || needs.detect-only-doc-changes.outputs.has-only-doc-changes != 'true') }}
+    runs-on: ubuntu-26.04
+    outputs:
+      approved-sha: ${{ github.event.pull_request.head.sha }}
     environment:
       name: pr-e2e-approval
       deployment: false
     steps:
-      - run: echo "Approved"
+      - name: Record approved PR head
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "Approved E2E for commit $PR_HEAD_SHA"
 
   run-e2e-test:
     needs: [approve, detect-only-doc-changes]
     # Must not be always(): on cancel GitHub re-evaluates this condition and does not
     # cancel jobs where it is still true, which would defeat cancel-in-progress above.
     # The condition applies to every job in the reusable workflow, matrix legs included.
-    if: ${{ !cancelled() && (needs.approve.result == 'success' || needs.approve.result == 'skipped') }}
-    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@main
+    if: >-
+      ${{ !cancelled() && (needs.approve.result == 'success' ||
+          (needs.detect-only-doc-changes.result == 'success' &&
+           needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true')) }}
+    uses: SAP/crossplane-shared-workflows/.github/workflows/check-e2e-tests.lib.yaml@b0261458f0533a3acb331780bb49a41e8aab3ddf # main
     with:
-      checkout-ref: ${{ github.event.pull_request.head.sha }}
-      skip: ${{ needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true' }}
+      checkout-sha: ${{ needs.approve.outputs.approved-sha }}
+      skip: ${{ needs.detect-only-doc-changes.result == 'success' && needs.detect-only-doc-changes.outputs.has-only-doc-changes == 'true' }}
       concurrency-group: e2e-cf-ci-e2e
-    secrets: inherit
+    # Environment secrets reach a reusable workflow only if the caller passes them;
+    # unpassed ones resolve to empty. Values come from the called job's environment.
+    secrets:
+      CF_CREDENTIALS: ${{ secrets.CF_CREDENTIALS }}
+      CF_ENVIRONMENT: ${{ secrets.CF_ENVIRONMENT }}
