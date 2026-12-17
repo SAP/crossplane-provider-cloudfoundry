@@ -371,6 +371,7 @@ Specifies the resource kinds to export. If not set, the user is prompted interac
 The possible values are:
 
 -   `app`
+-   `domain`
 -   `organization`
 -   `orgrole`
 -   `serviceinstance`
@@ -428,7 +429,7 @@ xpcf export --org '^my-org$' --all
 
 ##### Resource Selectors
 
-The [org](#org), [space](#space), [app](#app), [serviceinstance](#serviceinstance), and [spacequota](#spacequota) parameters select the resources to export. Each value can be one of the following:
+The [org](#org), [domain](#domain), [space](#space), [app](#app), [spacequota](#spacequota), and [serviceinstance](#serviceinstance) parameters select the resources to export. Each value can be one of the following:
 
 -   a value offered for interactive selection, in the format `<name> - [<GUID>]`
 -   the GUID of a resource
@@ -436,7 +437,7 @@ The [org](#org), [space](#space), [app](#app), [serviceinstance](#serviceinstanc
 
 A resource is exported if any of the values selects it. If a parameter is not set, you are prompted to select the resources interactively.
 
-Selectors build on each other: spaces are selected from the selected organizations, and apps and service instances from the selected spaces. Space quotas are selected from the selected organizations, but only the unassigned ones and those assigned to at least one selected space. If no organization is selected, no spaces are selected either, and so on.
+Selectors build on each other: spaces and private domains are selected from the selected organizations, and apps and service instances from the selected spaces. If no organization is selected, no spaces are selected either, and so on. Space quotas are selected from the selected organizations, but only the unassigned ones and those assigned to at least one selected space.
 
 
 <a id="resource-names"></a>
@@ -444,6 +445,8 @@ Selectors build on each other: spaces are selected from the selected organizatio
 ##### Resource Names
 
 Apps, service instances, space quotas, and roles only have unique names within a space or organization in *Cloud Foundry*, but the exported resources are cluster-scoped. Therefore, the names of exported *App*, *ServiceInstance*, *SpaceQuota*, *OrgRole*, and *SpaceRole* resources get the *Cloud Foundry* GUID as a suffix, for example `worker.x11111111-1111-1111-1111-111111111111`. The suffix keeps the names unique and stable across re-exports.
+
+*Domain* names are unique in *Cloud Foundry*, so exported *Domain* resources are named after the domain without a suffix, for example `apps.example.com`.
 
 
 <a id="org"></a>
@@ -457,6 +460,21 @@ Apps, service instances, space quotas, and roles only have unique names within a
 | Config file key      | `organization` |
 
 Selects the *Organizations* to export from. The organizations are selected first, before the resource kinds, because every other resource kind is exported from the selected organizations. See [resource selectors](#resource-selectors) for the possible values.
+
+
+<a id="domain"></a>
+
+##### Domain
+
+| Type                 | []string   |
+|-------------------- |---------- |
+| CLI flag             | `--domain` |
+| Environment variable | -          |
+| Config file key      | `domain`   |
+
+Selects the *Domains* to export: the shared domains and the private domains owned by the selected organizations. Shared domains are always offered, even if no organization is selected. See [resource selectors](#resource-selectors) for the possible values. Domain names contain dots, so escape them in regular expressions, for example `apps\.example\.com` or `.*\.example\.com`.
+
+Private domains are exported with their owning organization in the `org` field, or in the `orgRef` field if [resolve-references](#resolve-references) is set. The `sharedOrgs` field lists the GUIDs of the organizations a private domain is shared with.
 
 
 <a id="space"></a>
@@ -643,6 +661,31 @@ The `kind`, `resolve-references`, and `output` configuration parameters are set 
 The `org`, `space`, and `serviceinstance` parameter values are entered interactively.
 
 ![img](/img/cf-export-sis-interactive.gif "Exporting an interactively selected ServiceInstance resource")
+
+
+## Exporting *Domains* using a name regex filter
+
+This example shows how to export the shared domains and the private domains of an *Organization* whose names end with *example.com*. It also resolves the owning organization of private domains by name.
+
+Configure the following:
+
+-   The credentials and API URL of the Cloud Foundry cluster ([username](#username), [password](#password), [apiurl](#api-url))
+-   The resource kind to export, set to `domain` ([kind](#kind))
+-   A regular expression matching the organization names to include ([org](#org))
+-   A regular expression matching the domain names to include ([domain](#domain))
+-   The resolve references setting ([resolve-references](#resolve-references))
+
+In this example, the export tool retrieves the `username`, `password`, and `apiurl` parameters from the configuration file, as set by the [login](#logging-in-using-username-and-password) command.
+
+The `kind`, `org`, `domain`, and `resolve-references` configuration parameters are set using CLI flags.
+
+The regular expression `.*\.example\.com` matches every domain name ending with *.example.com*.
+
+The following command exports the required resources:
+
+```bash
+xpcf export --kind domain --org 'my-org' --domain '.*\.example\.com' -r
+```
 
 
 ## Exporting everything from an *Organization*
