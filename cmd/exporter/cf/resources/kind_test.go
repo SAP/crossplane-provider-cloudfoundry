@@ -15,6 +15,7 @@ import (
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/route"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/servicecredentialbinding"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/serviceinstance"
+	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/serviceroutebinding"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/spacequota"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/spacerole"
@@ -30,6 +31,7 @@ func TestKindNamesAreSortedAndIncludeEverySupportedKind(t *testing.T) {
 		"route",
 		"servicecredentialbinding",
 		"serviceinstance",
+		"serviceroutebinding",
 		"space",
 		"spacequota",
 		"spacerole",
@@ -56,6 +58,7 @@ func TestConfigParamsIncludesEveryKindSelector(t *testing.T) {
 		"route",
 		"servicecredentialbinding",
 		"serviceinstance",
+		"serviceroutebinding",
 		"space",
 		"spacequota",
 	}, paramNames)

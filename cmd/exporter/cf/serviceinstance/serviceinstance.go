@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 )
 
 const KindName = "serviceinstance"
@@ -135,18 +137,30 @@ func Get(ctx context.Context, cfClient *client.Client, options resources.Options
 	return instanceCache, nil
 }
 
-// GetK8sResourceNameByID returns the name of the exported ServiceInstance
-// resource with the given GUID. The service instances must already be
-// selected, which is the case for every kind that refers to service
-// instances.
+// GetK8sResourceNameByID returns the exported ServiceInstance name for a CF GUID.
 func GetK8sResourceNameByID(ctx context.Context, cfClient *client.Client, id string) (string, error) {
-	serviceInstances, err := Get(ctx, cfClient, resources.Options{})
+	// Reference resolution must not prompt for service instance selection.
+	instances, err := Get(ctx, cfClient, resources.Options{SelectAll: true})
 	if err != nil {
 		return "", erratt.Errorf("cannot get service instances: %w", err)
 	}
-	serviceInstance := serviceInstances.Get(id)
-	if serviceInstance == nil {
+	si := instances.Get(id)
+	if si == nil {
 		return "", erratt.New("service instance reference not found", "GUID", id)
 	}
-	return serviceInstance.GenerateK8sResourceName(), nil
+	return si.GenerateK8sResourceName(), nil
+}
+
+// ResolveReference replaces a service instance GUID with an exported CR reference.
+func ResolveReference(ctx context.Context, cfClient *client.Client, siRef *v1alpha1.ServiceInstanceReference) error {
+	if siRef.ServiceInstance == "" {
+		panic("siRef.ServiceInstance not set")
+	}
+	name, err := GetK8sResourceNameByID(ctx, cfClient, siRef.ServiceInstance)
+	if err != nil {
+		return err
+	}
+	siRef.ServiceInstanceRef = &xpv2.Reference{Name: name}
+	siRef.ServiceInstance = ""
+	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 
+	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/cftest"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
@@ -158,4 +159,42 @@ func TestSameNamedServiceInstancesInDifferentSpacesGetUniqueNames(t *testing.T) 
 	t.Run("selective export", func(t *testing.T) {
 		require.Equal(t, want, exportTwoDBInstances(t, resources.Options{}))
 	})
+}
+
+func TestResolveReference(t *testing.T) {
+	viper.Reset()
+	org.Reset()
+	space.Reset()
+	Reset()
+	t.Cleanup(func() {
+		viper.Reset()
+		org.Reset()
+		space.Reset()
+		Reset()
+	})
+	viper.Set(org.KindName, []string{".*"})
+	viper.Set(space.KindName, []string{".*"})
+
+	const siGUID = "11111111-1111-1111-1111-111111111111"
+	cfClient, srv := cftest.NewClient(t)
+	srv.Handle("/v3/organizations", func(*http.Request) any {
+		return []*resource.Organization{{Name: "my-org", Resource: resource.Resource{GUID: "org-1"}}}
+	})
+	srv.Handle("/v3/spaces", func(*http.Request) any {
+		return []*resource.Space{{Name: "my-space", Resource: resource.Resource{GUID: "space-1"}}}
+	})
+	srv.Handle("/v3/service_instances", func(*http.Request) any {
+		return []*resource.ServiceInstance{{Name: "my-db", Resource: resource.Resource{GUID: siGUID}}}
+	})
+
+	ref := v1alpha1.ServiceInstanceReference{ServiceInstance: siGUID}
+	require.NoError(t, ResolveReference(context.Background(), cfClient, &ref))
+	require.Empty(t, ref.ServiceInstance)
+	require.NotNil(t, ref.ServiceInstanceRef)
+	require.Equal(t, "my-db.x"+siGUID, ref.ServiceInstanceRef.Name)
+
+	missing := v1alpha1.ServiceInstanceReference{ServiceInstance: "missing-si"}
+	require.ErrorContains(t, ResolveReference(context.Background(), cfClient, &missing), "service instance reference not found")
+	require.Equal(t, "missing-si", missing.ServiceInstance)
+	require.Nil(t, missing.ServiceInstanceRef)
 }

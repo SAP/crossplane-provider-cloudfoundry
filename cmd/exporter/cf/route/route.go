@@ -12,7 +12,9 @@ import (
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 
+	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/space"
 )
@@ -117,4 +119,32 @@ func Get(ctx context.Context, cfClient *client.Client, options resources.Options
 	}
 	routeCache = cache
 	return routeCache, nil
+}
+
+// GetK8sResourceNameByID returns the exported Route name for a CF GUID.
+func GetK8sResourceNameByID(ctx context.Context, cfClient *client.Client, id string) (string, error) {
+	// Reference resolution must not prompt for route selection.
+	routes, err := Get(ctx, cfClient, resources.Options{SelectAll: true})
+	if err != nil {
+		return "", erratt.Errorf("cannot get routes: %w", err)
+	}
+	r := routes.Get(id)
+	if r == nil {
+		return "", erratt.New("route reference not found", "GUID", id)
+	}
+	return r.GenerateK8sResourceName(), nil
+}
+
+// ResolveReference replaces a route GUID with an exported CR reference.
+func ResolveReference(ctx context.Context, cfClient *client.Client, routeRef *v1alpha1.RouteReference) error {
+	if routeRef.Route == "" {
+		panic("routeRef.Route not set")
+	}
+	name, err := GetK8sResourceNameByID(ctx, cfClient, routeRef.Route)
+	if err != nil {
+		return err
+	}
+	routeRef.RouteRef = &xpv2.Reference{Name: name}
+	routeRef.Route = ""
+	return nil
 }
