@@ -96,3 +96,23 @@ func TestKindRegistered(t *testing.T) {
 	require.NotNil(t, resources.ExportFn(KindName))
 	require.Equal(t, KindName, param.FlagName)
 }
+
+func TestResolveReference(t *testing.T) {
+	ctx := setup(t, nil)
+	cfClient, srv := cftest.NewClient(t)
+	handleScope(srv)
+	srv.Handle("/v3/routes", func(*http.Request) any {
+		return []*resource.Route{newRoute().Route}
+	})
+
+	ref := v1alpha1.RouteReference{Route: routeGUID}
+	require.NoError(t, ResolveReference(ctx, cfClient, &ref))
+	require.Empty(t, ref.Route)
+	require.NotNil(t, ref.RouteRef)
+	require.Equal(t, newRoute().GenerateK8sResourceName(), ref.RouteRef.Name)
+
+	missing := v1alpha1.RouteReference{Route: "missing-route"}
+	require.ErrorContains(t, ResolveReference(ctx, cfClient, &missing), "route reference not found")
+	require.Equal(t, "missing-route", missing.Route)
+	require.Nil(t, missing.RouteRef)
+}
