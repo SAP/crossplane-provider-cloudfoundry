@@ -1,5 +1,8 @@
 # Contributing to an SAP Open Source Project
 
+> [!TIP]
+> New here? Read the [Contribution Guidelines](https://sap.github.io/crossplane-provider-docs/docs/contribution/contribution-guidelines) first. This file adds only what is specific to this repository.
+
 ## General Remarks
 
 You are welcome to contribute content (code, documentation etc.) to this open source project.
@@ -23,26 +26,14 @@ Please see our [guideline for AI-generated code contributions to SAP Open Source
 
 ## How to Contribute
 
-1. Make sure the change is welcome (see [General Remarks](#general-remarks)).
-2. Fork the repository and create a branch in your fork. Everyone uses a fork, including provider developers and repository admins.
-3. Commit your change and push the branch to your fork.
-4. Open a pull request from that branch to `main` in `SAP/crossplane-provider-cloudfoundry`, or to the relevant maintenance branch for a backport.
-5. Follow the link posted by the CLA assistant to your pull request and accept it, as described above.
-6. Wait for our code review and approval, possibly enhancing your change on request.
-    - Note that the maintainers have many duties. So, depending on the required effort for reviewing, testing, and clarification, this may take a while.
-7. Once the change has been approved and merged, we will inform you in a comment.
-8. Celebrate!
+Follow the [Contribution Guidelines](https://sap.github.io/crossplane-provider-docs/docs/contribution/contribution-guidelines). For a backport, open the pull request against the maintenance branch `release/v1_x`.
 
-## Roles
+## Differences in this repository
 
-- Contributors open pull requests from their forks. Anyone can contribute.
-- Provider developers maintain the provider. They approve E2E runs, review and merge pull requests, and publish releases.
-- Repository admins are provider developers who also own the CI and build files listed in [CODEOWNERS](.github/CODEOWNERS) and create maintenance branches.
+Roles, the fork-only workflow, E2E approval, reviews and releases follow the shared [Contribution Guidelines](https://sap.github.io/crossplane-provider-docs/docs/contribution/contribution-guidelines). This repository adds the following.
 
-## Pull request checks and reviews
+Renovate opens dependency PRs from its `renovate/*` branches in this repository. They go through the same reviews and checks.
 
-The installed Renovate app can open dependency updates from its `renovate/*` branches in this repository against `main`. Those PRs go through the same reviews and checks.
+E2E runs with Cloud Foundry test credentials. To run E2E locally, see [Local e2e test](DEVELOPER.md#local-e2e-test).
 
-For changes beyond Markdown (`.md` and `.mdx`), the E2E tests need Cloud Foundry credentials. A provider developer reviews the exact head commit shown in Actions, then approves `pr-e2e-approval`. Provider developers may approve E2E for their own pull requests. Pushing a new commit requires fresh approval. Confirmed Markdown-only changes skip E2E and still go through the other required checks.
-
-Merge approval is separate. The latest push needs an independent review, and new commits dismiss earlier approvals. Changes to files listed in [CODEOWNERS](.github/CODEOWNERS) also need review from a repository admin. A provider developer can merge once the branch is up to date with its target, the required reviews and checks pass, and review conversations are resolved.
+Release steps are in [Publishing a release](DEVELOPER.md#publishing-a-release).
