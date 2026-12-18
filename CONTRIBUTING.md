@@ -26,7 +26,7 @@ Please see our [guideline for AI-generated code contributions to SAP Open Source
 1. Make sure the change is welcome (see [General Remarks](#general-remarks)).
 2. Fork the repository and create a branch in your fork.
 3. Commit your change and push the branch to your fork.
-4. Open a pull request from that branch to `main` in `SAP/crossplane-provider-cloudfoundry`, or to the maintenance branch `release-1.4` for a backport.
+4. Open a pull request from that branch to `main` in `SAP/crossplane-provider-cloudfoundry`, or to the maintenance branch `release/v1_x` for a backport.
 5. Follow the link posted by the CLA assistant to your pull request and accept it, as described above.
 6. Wait for our code review and approval, possibly enhancing your change on request.
     - Note that the maintainers have many duties. So, depending on the required effort for reviewing, testing, and clarification, this may take a while.

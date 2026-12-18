@@ -90,7 +90,7 @@ make test-acceptance
 
 ## Publishing a release
 
-A maintainer can dispatch **Publish Release Candidate** or **Release** from Actions on `main` or a protected maintenance branch listed in the `release` environment, including `release-1.4`. For a final release, enter the version in `nextVersion`, for example `v1.4.1`. Its E2E run uses `pr-e2e-no-approval` on the selected branch.
+A maintainer can dispatch **Publish Release Candidate** or **Release** from Actions on `main` or a protected maintenance branch listed in the `release` environment, including `release/v1_x`. For a final release, enter the version in `nextVersion`, for example `v1.4.1`. Its E2E run uses `pr-e2e-no-approval` on the selected branch.
 
 Both workflows wait for a repository admin other than the requester to approve the `release` environment. The publisher then pushes the package. A final release also creates the version tag and GitHub Release.
 
