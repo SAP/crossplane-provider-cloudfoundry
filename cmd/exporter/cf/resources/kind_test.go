@@ -9,6 +9,7 @@ import (
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/app"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/domain"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
+	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/orgquota"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/orgrole"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 	_ "github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/route"
@@ -23,6 +24,7 @@ func TestKindNamesAreSortedAndIncludeEverySupportedKind(t *testing.T) {
 		"app",
 		"domain",
 		"organization",
+		"orgquota",
 		"orgrole",
 		"route",
 		"serviceinstance",
@@ -49,6 +51,7 @@ func TestConfigParamsIncludesEveryKindSelector(t *testing.T) {
 		"domain",
 		"organization",
 		"route",
+		"orgquota",
 		"serviceinstance",
 		"space",
 		"spacequota",
