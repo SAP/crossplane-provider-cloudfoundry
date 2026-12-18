@@ -11,6 +11,17 @@ import (
 
 const UndefinedName = "UNDEFINED-NAME"
 
+// Warnings added as comments to exported resources that need a review
+// before they are applied.
+const (
+	WarnMissingServiceCredentialBindingName = "WARNING: service credential binding name is missing"
+	WarnUnsupportedServiceCredentialBinding = "WARNING: unsupported service credential binding type: %s"
+	WarnServiceCredentialBindingNotUsable   = "WARNING: service credential binding is not in a usable state, last operation: %s %s"
+	WarnServiceCredentialBindingSecrets     = "WARNING: service credential binding credentials and parameters are NOT exported. " +
+		"To use the credentials from the cluster, set spec.writeConnectionSecretToRef (name and namespace) before applying this resource. " +
+		"The provider then publishes the credentials of the observed binding to that secret"
+)
+
 // CfResource is implemented by every Cloud Foundry resource handled by
 // the exporter.
 type CfResource interface {
