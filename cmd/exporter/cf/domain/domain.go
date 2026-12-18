@@ -11,7 +11,9 @@ import (
 	"github.com/SAP/xp-clifford/yaml"
 	"github.com/cloudfoundry/go-cfclient/v3/client"
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 
+	"github.com/SAP/crossplane-provider-cloudfoundry/apis/resources/v1alpha1"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/org"
 	"github.com/SAP/crossplane-provider-cloudfoundry/cmd/exporter/cf/resources"
 )
@@ -129,4 +131,32 @@ func Get(ctx context.Context, cfClient *client.Client, options resources.Options
 	}
 	domainCache = cache
 	return domainCache, nil
+}
+
+// GetK8sResourceNameByID returns the exported Domain name for a CF GUID.
+func GetK8sResourceNameByID(ctx context.Context, cfClient *client.Client, id string) (string, error) {
+	// Reference resolution must not prompt for domain selection.
+	domains, err := Get(ctx, cfClient, resources.Options{SelectAll: true})
+	if err != nil {
+		return "", erratt.Errorf("cannot get domains: %w", err)
+	}
+	d := domains.Get(id)
+	if d == nil {
+		return "", erratt.New("domain reference not found", "GUID", id)
+	}
+	return d.GenerateK8sResourceName(), nil
+}
+
+// ResolveReference replaces a domain GUID with an exported CR reference.
+func ResolveReference(ctx context.Context, cfClient *client.Client, domainRef *v1alpha1.DomainReference) error {
+	if domainRef.Domain == nil {
+		panic("domainRef.Domain not set")
+	}
+	name, err := GetK8sResourceNameByID(ctx, cfClient, *domainRef.Domain)
+	if err != nil {
+		return err
+	}
+	domainRef.DomainRef = &xpv2.Reference{Name: name}
+	domainRef.Domain = nil
+	return nil
 }
